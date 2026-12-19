@@ -202,3 +202,36 @@ fn arbitrary_symbol_names_never_panic() {
         let _ = crate_of(&name);
     }
 }
+
+/// The one-pass brace normalization gives what the frozen reference's
+/// replace-then-scan gives, on runs of braces, `#` with and without digits,
+/// and characters of more than one byte.
+#[test]
+fn brace_normalization_matches_the_reference() {
+    const PIECES: [&str; 12] = [
+        "{",
+        "}",
+        "{{",
+        "}}",
+        "#",
+        "#0",
+        "#12",
+        "closure",
+        "shim:vtable",
+        "::",
+        "é",
+        "a",
+    ];
+    let mut rng = Rng(7);
+    for _ in 0..200_000 {
+        let mut name = String::new();
+        for _ in 0..rng.below(12) {
+            name.push_str(PIECES[rng.below(PIECES.len())]);
+        }
+        assert_eq!(
+            super::normalize(&name),
+            crate::reference::normalize(&name),
+            "{name:?}"
+        );
+    }
+}
