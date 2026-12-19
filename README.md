@@ -96,8 +96,12 @@ explains each line and the usual fixes.
 
 1. Install mono-watch:
    `cargo install --git https://github.com/fujimogn/mono-watch`
+   (add `RUSTFLAGS="-C target-cpu=native"` to build it for the CPU of the
+   machine it runs on)
 2. Build your executable in release, unstripped and outside any parent Cargo
-   workspace ([why](docs/reference.md#running-it)): `cargo build --release`
+   workspace ([why](docs/reference.md#running-it)): `cargo build --release`.
+   If your profile strips symbols, build with
+   `CARGO_PROFILE_RELEASE_STRIP=none`.
 3. Look at it:
 
    ```sh
@@ -121,8 +125,11 @@ explains each line and the usual fixes.
      --cache-dir ~/.cache/mono-watch --own-crates app
    ```
 
-See the [reference](docs/reference.md) for every option, exit statuses,
-Windows, and what a run costs.
+Pass all of `rustc -V` to `--rustc`: two nightlies share a version number,
+and the date and commit keep their records apart. On Windows, see the
+[PowerShell example](docs/reference.md#windows). See the
+[reference](docs/reference.md) for every option, exit statuses, Windows, and
+what a run costs.
 
 ## Contributing
 

@@ -274,7 +274,7 @@ fn errors_keep_the_cause_as_their_source() {
     assert!(std::error::Error::source(&error).is_none());
     assert_eq!(
         error.report(),
-        "no function symbols in .text (stripped executable?)"
+        "no function symbols in .text (stripped executable? build with CARGO_PROFILE_RELEASE_STRIP=none)"
     );
 }
 
