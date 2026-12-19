@@ -1,0 +1,184 @@
+//! The machine-readable report: `format` `mono-watch-report`, schema 1.
+
+use std::io::Write as _;
+
+use super::{Base, RenderOptions, breakdown, class};
+use crate::record::Record;
+
+const SCHEMA: u64 = 1;
+
+/// Writes JSON values into one buffer, with `serde_json`'s escaping for
+/// strings, in a fixed key order.
+struct Out(Vec<u8>);
+
+impl Out {
+    fn raw(&mut self, text: &str) {
+        self.0.extend_from_slice(text.as_bytes());
+    }
+
+    fn key(&mut self, key: &str) {
+        if !matches!(self.0.last(), Some(b'{' | b'[')) {
+            self.0.push(b',');
+        }
+        self.string(key);
+        self.0.push(b':');
+    }
+
+    fn string(&mut self, value: &str) {
+        serde_json::to_writer(&mut self.0, value).expect("a string always serializes");
+    }
+
+    fn text(&mut self, key: &str, value: &str) {
+        self.key(key);
+        self.string(value);
+    }
+
+    /// A string, or `null` when it is empty (not known).
+    fn known(&mut self, key: &str, value: &str) {
+        if value.is_empty() {
+            self.null(key);
+        } else {
+            self.text(key, value);
+        }
+    }
+
+    fn number(&mut self, key: &str, value: impl std::fmt::Display) {
+        self.key(key);
+        let _ = write!(self.0, "{value}");
+    }
+
+    fn null(&mut self, key: &str) {
+        self.key(key);
+        self.raw("null");
+    }
+
+    fn boolean(&mut self, key: &str, value: bool) {
+        self.key(key);
+        self.raw(if value { "true" } else { "false" });
+    }
+
+    fn open(&mut self, key: &str, bracket: &str) {
+        self.key(key);
+        self.raw(bracket);
+    }
+
+    fn element(&mut self) {
+        if !matches!(self.0.last(), Some(b'[')) {
+            self.0.push(b',');
+        }
+        self.0.push(b'{');
+    }
+}
+
+/// Renders the report of one executable as JSON (one line, ending in a
+/// newline). Every group and every change is listed; `top` and
+/// `top_increase` apply only to the text report. The keys are described in
+/// `docs/reference.md`; within schema 1 keys are only ever added.
+#[must_use]
+pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
+    let a = &head.analysis;
+    let c = &head.conditions;
+    let mut out = Out(Vec::with_capacity(512 + 128 * a.groups.len()));
+    out.raw("{");
+    out.text("format", "mono-watch-report");
+    out.number("schema", SCHEMA);
+
+    out.open("target", "{");
+    out.text("name", &c.name);
+    // An executable read without conditions (show, diff) has none of these.
+    let conditions = !(c.triple.is_empty() && c.rustc.is_empty());
+    out.known("triple", &c.triple);
+    out.known("rustc", &c.rustc);
+    if conditions {
+        out.text("build_conditions", &c.build_conditions);
+        out.text("build_key", &c.build_key());
+    } else {
+        out.null("build_conditions");
+        out.null("build_key");
+    }
+    out.known("commit", &head.commit);
+    out.text("section", &a.section);
+    match a.size_source {
+        Some(source) => out.text("size_source", source.as_str()),
+        None => out.null("size_source"),
+    }
+    out.number("text_bytes", a.text_bytes);
+    out.number("file_bytes", a.file_bytes);
+    out.number("counted_bytes", a.counted_bytes);
+    out.raw("}");
+
+    let split = breakdown(a, &options.own_crates);
+    out.open("breakdown", "{");
+    out.number("own", split.own);
+    out.number("std", split.standard);
+    out.number("other", split.dependencies);
+    out.number("unattributed", split.unattributed);
+    out.boolean("own_given", !options.own_crates.is_empty());
+    out.raw("}");
+
+    out.open("base", "{");
+    let (status, commit, reason) = match base {
+        Base::NotGiven => ("none", None, None),
+        Base::Missing { commit } => ("missing", Some(commit), None),
+        Base::Unreadable { commit, error } => ("unreadable", Some(commit), Some(error.report())),
+        Base::Found { commit, .. } => ("found", Some(commit), None),
+    };
+    out.text("status", status);
+    match commit {
+        Some(commit) => out.known("commit", commit),
+        None => out.null("commit"),
+    }
+    match &reason {
+        Some(reason) => out.text("reason", reason),
+        None => out.null("reason"),
+    }
+    let comparison = base.comparison();
+    match comparison {
+        Some(cmp) => {
+            out.number("text_bytes", cmp.text_before);
+            out.number("text_delta", cmp.text_delta());
+            out.number("unattributed_delta", cmp.unattributed_delta);
+        }
+        None => {
+            out.null("text_bytes");
+            out.null("text_delta");
+            out.null("unattributed_delta");
+        }
+    }
+    out.raw("}");
+
+    match comparison {
+        Some(cmp) => {
+            out.open("changes", "[");
+            for change in &cmp.changes {
+                out.element();
+                out.text("key", &change.key);
+                let crate_name = crate::group::crate_of(&change.key);
+                out.text("crate", &crate_name);
+                out.text("class", class(&crate_name, &options.own_crates));
+                out.text("status", change.status().as_str());
+                out.number("before_copies", change.before_copies);
+                out.number("after_copies", change.after_copies);
+                out.number("before_bytes", change.before_bytes);
+                out.number("after_bytes", change.after_bytes);
+                out.number("delta", change.delta());
+                out.raw("}");
+            }
+            out.raw("]");
+        }
+        None => out.null("changes"),
+    }
+
+    out.open("groups", "[");
+    for group in &a.groups {
+        out.element();
+        out.text("key", &group.key);
+        out.text("crate", &group.crate_name);
+        out.text("class", class(&group.crate_name, &options.own_crates));
+        out.number("copies", group.copies);
+        out.number("bytes", group.bytes);
+        out.raw("}");
+    }
+    out.raw("]}\n");
+    String::from_utf8(out.0).expect("JSON written from strings is UTF-8")
+}

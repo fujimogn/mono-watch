@@ -82,6 +82,7 @@ writes to the cache or to `--record-out`.
 | `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
 | `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
 | `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
+| `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |
 | `--help`, `-h` | | print the usage of the command and exit 0 |
 | `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
 
@@ -146,6 +147,73 @@ Some things are fixed and cannot be changed by any option: how functions are
 grouped and sized, the record format (JSON, schema 1), and that mono-watch
 only reports and never fails a build because of what it finds. If you need
 one of these to change, please open an issue describing the case.
+
+## Report JSON
+
+`--format json` writes the report as one JSON object on one line on stdout,
+for every command. Notes that the text report would show (a record that
+could not be saved) go to stderr, so stdout is always one JSON document.
+Errors are the same as with text: one line on stderr and exit status 2.
+
+The JSON lists every group and every change; `--top` and `--top-increase`
+shape only the text tables. Two cases that look alike in a table are
+different here: **no change** is `base.status` `found` with `changes` an
+empty array, and **nothing to compare with** is any other `base.status`,
+with `changes` `null`.
+
+The format is `mono-watch-report`, schema 1. Within schema 1 keys are only
+ever added, never removed or changed in meaning or type, so a reader should
+ignore keys it does not know. A change of meaning or type raises `schema`.
+The record JSON (what `track` saves) is a different, older format, also
+schema 1, and does not change in 0.2.
+
+### Report JSON keys
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | always `mono-watch-report` |
+| `schema` | number | 1 |
+| `target` | object | the executable or record reported on |
+| `target.name` | string | `--name`, or the file name for `show` and `diff` |
+| `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
+| `target.rustc` | string or null | `--rustc`; null when not known |
+| `target.build_conditions` | string or null | `--build-conditions`; null when not known |
+| `target.build_key` | string or null | the hash of the build conditions in the record path; null when not known |
+| `target.commit` | string or null | `--commit`, or the commit of a record; null for an executable |
+| `target.section` | string | `.text` (ELF, PE) or `__text` (Mach-O) |
+| `target.size_source` | string or null | how function sizes were measured: `symbol-size` (ELF), `next-symbol` (Mach-O, approximate) or `pdb-length` (Windows); null for a record, which does not keep it |
+| `target.text_bytes` | number | size of the text section |
+| `target.file_bytes` | number | size of the file |
+| `target.counted_bytes` | number | bytes counted as functions; never above `text_bytes` |
+| `breakdown` | object | the text section split by where the code comes from; the four numbers add up to `target.text_bytes` |
+| `breakdown.own` | number | groups of `--own-crates` |
+| `breakdown.std` | number | `std`, `core` and `alloc` |
+| `breakdown.other` | number | every other crate, and symbols that are not Rust |
+| `breakdown.unattributed` | number | bytes no counted function owns |
+| `breakdown.own_given` | boolean | whether `--own-crates` was given; without it `own` is 0 and your code is in `other` |
+| `base` | object | what the report is compared with |
+| `base.status` | string | `found`, `missing` (no record for the commit under the same conditions), `unreadable` (a record exists but cannot be used) or `none` (no base asked for) |
+| `base.commit` | string or null | the base commit (`diff`: the commit of OLD, or its path for an executable); null for `none` |
+| `base.reason` | string or null | why the record is `unreadable`; null otherwise |
+| `base.text_bytes` | number or null | text section size of the base; null unless `found` |
+| `base.text_delta` | number or null | `target.text_bytes` minus `base.text_bytes`; null unless `found` |
+| `base.unattributed_delta` | number or null | change of the unattributed bytes; null unless `found` |
+| `changes` | array or null | every group that changed, largest increase first; null unless `base.status` is `found`. The `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
+| `changes[].key` | string | the function without type arguments |
+| `changes[].crate` | string | its crate (`std` for `core`, `alloc` and `std`) |
+| `changes[].class` | string | `own`, `std` or `other`, as in `breakdown` |
+| `changes[].status` | string | `new` (no copy in the base), `removed` (no copy any more) or `changed` |
+| `changes[].before_copies` | number | copies in the base |
+| `changes[].after_copies` | number | copies now |
+| `changes[].before_bytes` | number | bytes in the base |
+| `changes[].after_bytes` | number | bytes now |
+| `changes[].delta` | number | `after_bytes` minus `before_bytes` |
+| `groups` | array | every group, largest first, including those with one copy |
+| `groups[].key` | string | the function without type arguments |
+| `groups[].crate` | string | its crate |
+| `groups[].class` | string | `own`, `std` or `other` |
+| `groups[].copies` | number | copies |
+| `groups[].bytes` | number | bytes of all copies |
 
 ## Windows
 

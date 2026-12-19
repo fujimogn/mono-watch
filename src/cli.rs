@@ -16,6 +16,7 @@ options of every command:
   -n, --top <N>             rows of duplicated functions (default 20, 0 for all)
       --top-increase <N>    rows of increases (default 5, 0 for all)
       --own-crates <A,B>    crates counted as your own (`-` is read as `_`)
+      --format <FORMAT>     text (default) or json
 
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit
@@ -63,9 +64,17 @@ base commit built under the same conditions.
       --record-out <PATH>      also write the record JSON to PATH
       --pdb <PATH>             the PDB of a Windows executable";
 
+/// How the report is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Format {
+    Text,
+    Json,
+}
+
 /// The options every command takes.
 #[derive(Debug)]
 pub struct Display {
+    pub format: Format,
     pub top: usize,
     pub top_increase: usize,
     pub own_crates: Vec<String>,
@@ -145,7 +154,7 @@ const fn switch(long: &'static str) -> Opt {
 }
 
 /// The options of every command.
-const DISPLAY: [Opt; 3] = [
+const DISPLAY: [Opt; 4] = [
     Opt {
         long: "top",
         short: Some("-n"),
@@ -153,6 +162,7 @@ const DISPLAY: [Opt; 3] = [
     },
     valued("top-increase"),
     valued("own-crates"),
+    valued("format"),
 ];
 /// `--help` and `--version` count only where an option is expected.
 const HELP: [&str; 4] = ["--help", "-h", "--version", "-V"];
@@ -272,7 +282,13 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
             v.parse().map_err(|_| format!("not a number: {v}"))
         })
     };
+    let format = match values.remove("format").as_deref() {
+        None | Some("text") => Format::Text,
+        Some("json") => Format::Json,
+        Some(other) => return Err(format!("--format is text or json, not {other}")),
+    };
     Ok(Display {
+        format,
         top: number(values.remove("top"), 20)?,
         top_increase: number(values.remove("top-increase"), 5)?,
         own_crates: values

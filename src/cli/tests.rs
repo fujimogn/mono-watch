@@ -169,3 +169,19 @@ fn own_crates_are_split_at_commas() {
     };
     assert_eq!(show.display.own_crates, ["my-app", "core_x"]);
 }
+
+#[test]
+fn the_format_is_text_or_json() {
+    use super::Format;
+    let format = |text: &[&str]| match parse(args(text)) {
+        Ok(Request::Show(show)) => show.display.format,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(format(&["show", "a"]), Format::Text);
+    assert_eq!(format(&["show", "a", "--format", "text"]), Format::Text);
+    assert_eq!(format(&["show", "a", "--format=json"]), Format::Json);
+    assert_eq!(
+        refused(&["show", "a", "--format", "csv"]),
+        "--format is text or json, not csv"
+    );
+}

@@ -1,4 +1,4 @@
-//! The human report: one table per executable.
+//! The report of one executable: a table for people, JSON for programs.
 
 use std::fmt::Write as _;
 
@@ -259,28 +259,38 @@ pub fn breakdown(analysis: &Analysis, own_crates: &[String]) -> Breakdown {
         ..Breakdown::default()
     };
     for group in &analysis.groups {
-        if group.crate_name == "std" {
-            split.standard += group.bytes;
-        } else if is_own(&group.crate_name, own_crates) {
-            split.own += group.bytes;
-        } else {
-            split.dependencies += group.bytes;
-        }
+        let part = match class(&group.crate_name, own_crates) {
+            "own" => &mut split.own,
+            "std" => &mut split.standard,
+            _ => &mut split.dependencies,
+        };
+        *part += group.bytes;
     }
     split
 }
 
-/// Whether `crate_name` is one of `own_crates`, reading `-` as `_` (a
-/// package name for its crate name).
-fn is_own(crate_name: &str, own_crates: &[String]) -> bool {
-    own_crates.iter().any(|own| {
+/// `std`, `own` or `other`: where a crate's code comes from. `-` and `_`
+/// are the same in `own_crates` (a package name for its crate name).
+pub(crate) fn class(crate_name: &str, own_crates: &[String]) -> &'static str {
+    let own = |own: &String| {
         own.len() == crate_name.len()
             && own
                 .bytes()
                 .zip(crate_name.bytes())
                 .all(|(a, b)| a == b || (a == b'-' && b == b'_'))
-    })
+    };
+    if crate_name == "std" {
+        "std"
+    } else if own_crates.iter().any(own) {
+        "own"
+    } else {
+        "other"
+    }
 }
+
+mod json;
+
+pub use json::render_json;
 
 #[cfg(test)]
 mod tests;
