@@ -195,3 +195,186 @@ fn the_report_never_calls_the_base_the_merge_base() {
         assert!(!text.contains("merge-base"), "{text}");
     }
 }
+
+fn json(head: &Record, base: Base<'_>, options: &RenderOptions) -> serde_json::Value {
+    let text = super::render_json(head, base, options);
+    assert!(text.ends_with("}\n") && text.lines().count() == 1, "{text}");
+    serde_json::from_str(&text).expect("valid JSON")
+}
+
+/// "No change" and "nothing to compare with" are different in the JSON: the
+/// first is `found` with no change, the second any other status and no
+/// changes at all.
+#[test]
+fn json_tells_no_change_from_not_comparable() {
+    let head = record("c", 1_200, &[("a::f", 3, 900)]);
+    let same = compare(&head.analysis, &head.analysis);
+    let found = json(
+        &head,
+        Base::Found {
+            commit: "feedfacecafe",
+            comparison: &same,
+        },
+        &RenderOptions::default(),
+    );
+    assert_eq!(found["base"]["status"], "found");
+    assert_eq!(found["changes"], serde_json::json!([]));
+    assert_eq!(found["base"]["text_delta"], 0);
+    let error = crate::Error::Record("record schema is not 1".to_owned());
+    for (base, status) in [
+        (Base::None, "none"),
+        (
+            Base::Missing {
+                commit: "feedfacecafe",
+            },
+            "missing",
+        ),
+        (
+            Base::Unreadable {
+                commit: "feedfacecafe",
+                error: &error,
+            },
+            "unreadable",
+        ),
+    ] {
+        let value = json(&head, base, &RenderOptions::default());
+        assert_eq!(value["base"]["status"], status);
+        assert!(value["changes"].is_null(), "{value}");
+        assert!(value["base"]["text_delta"].is_null(), "{value}");
+    }
+    let unreadable = json(
+        &head,
+        Base::Unreadable {
+            commit: "feedfacecafe",
+            error: &error,
+        },
+        &RenderOptions::default(),
+    );
+    assert_eq!(unreadable["base"]["reason"], "record schema is not 1");
+    assert_eq!(unreadable["base"]["commit"], "feedfacecafe");
+}
+
+#[test]
+fn json_lists_every_change_and_group_and_they_add_up() {
+    let base = record("c", 1_000, &[("a::f", 2, 600), ("a::gone", 1, 50)]);
+    let head = record("c", 1_200, &[("a::f", 3, 900), ("a::new", 1, 40)]);
+    let comparison = compare(&base.analysis, &head.analysis);
+    let mut options = options(&["a".to_owned()]);
+    options.top = 1;
+    options.top_increase = 1;
+    let value = json(
+        &head,
+        Base::Found {
+            commit: "feedfacecafe",
+            comparison: &comparison,
+        },
+        &options,
+    );
+    // `top` and `top_increase` shape the table only.
+    assert_eq!(value["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(value["groups"].as_array().unwrap().len(), 2);
+    let deltas: i64 = value["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["delta"].as_i64().unwrap())
+        .sum();
+    assert_eq!(
+        deltas + value["base"]["unattributed_delta"].as_i64().unwrap(),
+        value["base"]["text_delta"].as_i64().unwrap()
+    );
+    let new = &value["changes"][1];
+    assert_eq!(
+        (
+            new["key"].as_str(),
+            new["status"].as_str(),
+            new["class"].as_str()
+        ),
+        (Some("a::new"), Some("new"), Some("own"))
+    );
+    assert_eq!(value["changes"][2]["status"], "removed");
+    assert_eq!(value["breakdown"]["own"], 940);
+    assert_eq!(value["breakdown"]["own_given"], true);
+    assert_eq!(value["target"]["commit"], "0123456789abcdef");
+    assert_eq!(
+        value["target"]["build_key"],
+        crate::Conditions::new("", "", "", "c").build_key()
+    );
+}
+
+/// An executable read without conditions (`show`) has no triple, rustc,
+/// build conditions or commit: those are `null`, not empty strings.
+#[test]
+fn json_writes_unknown_conditions_as_null() {
+    let mut head = record("", 1_200, &[("a::f", 3, 900)]);
+    head.conditions = Conditions::new("app", "", "", "");
+    head.commit = String::new();
+    head.analysis.size_source = Some(crate::SizeSource::SymbolSize);
+    let value = json(&head, Base::None, &RenderOptions::default());
+    for key in ["triple", "rustc", "build_conditions", "build_key", "commit"] {
+        assert!(value["target"][key].is_null(), "{key}: {value}");
+    }
+    assert_eq!(value["target"]["name"], "app");
+    assert_eq!(value["target"]["size_source"], "symbol-size");
+    assert_eq!(value["breakdown"]["own_given"], false);
+}
+
+/// Every key the JSON has is in the table of `docs/reference.md`, and every
+/// key in the table is in the JSON, so the two cannot drift apart.
+#[test]
+fn json_keys_match_the_reference_table() {
+    fn paths(
+        value: &serde_json::Value,
+        prefix: &str,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    let path = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    out.insert(path.clone());
+                    paths(value, &path, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    paths(item, &format!("{prefix}[]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let base = record("c", 1_000, &[("a::f", 2, 600)]);
+    let head = record("c", 1_200, &[("a::f", 3, 900)]);
+    let comparison = compare(&base.analysis, &head.analysis);
+    let value = json(
+        &head,
+        Base::Found {
+            commit: "feedfacecafe",
+            comparison: &comparison,
+        },
+        &RenderOptions::default(),
+    );
+    let mut actual = std::collections::BTreeSet::new();
+    paths(&value, "", &mut actual);
+    let reference = include_str!("../../docs/reference.md");
+    let section = reference
+        .split("### Report JSON keys")
+        .nth(1)
+        .expect("the reference has a table of report JSON keys");
+    let documented: std::collections::BTreeSet<String> = section
+        .lines()
+        .skip_while(|line| !line.starts_with('|'))
+        .take_while(|line| line.starts_with('|'))
+        .filter_map(|line| {
+            line.strip_prefix("| `")?
+                .split_once('`')
+                .map(|(key, _)| key.to_owned())
+        })
+        .collect();
+    assert_eq!(actual, documented);
+}

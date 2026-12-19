@@ -1,4 +1,4 @@
-//! The human report: one table per executable.
+//! The report of one executable: a table for people, JSON for programs.
 
 use std::fmt::Write as _;
 
@@ -253,22 +253,35 @@ pub struct Breakdown {
 /// the own crates of `options`.
 #[must_use]
 pub fn breakdown(analysis: &Analysis, options: &RenderOptions) -> Breakdown {
-    let own_crates = &options.own_crates;
     let mut split = Breakdown {
         unattributed: analysis.unattributed_bytes(),
         ..Breakdown::default()
     };
     for group in &analysis.groups {
-        if group.krate == "std" {
-            split.standard += group.bytes;
-        } else if own_crates.contains(&group.krate) {
-            split.own += group.bytes;
-        } else {
-            split.dependencies += group.bytes;
-        }
+        let part = match class(&group.krate, options) {
+            "own" => &mut split.own,
+            "std" => &mut split.standard,
+            _ => &mut split.dependencies,
+        };
+        *part += group.bytes;
     }
     split
 }
+
+/// `std`, `own` or `other`: where a crate's code comes from.
+pub(crate) fn class(krate: &str, options: &RenderOptions) -> &'static str {
+    if krate == "std" {
+        "std"
+    } else if options.own_crates.iter().any(|own| own == krate) {
+        "own"
+    } else {
+        "other"
+    }
+}
+
+mod json;
+
+pub use json::render_json;
 
 #[cfg(test)]
 mod tests;

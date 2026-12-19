@@ -12,12 +12,12 @@ use std::process::ExitCode;
 
 use mono_watch::{
     Base, Cache, Conditions, Error, IoOperation, Lookup, ReadOptions, Record, RenderOptions,
-    analyze_file, compare, render_text,
+    analyze_file, compare, render_json, render_text,
 };
 
 mod cli;
 
-use cli::{Diff, Display, Request, Show, Track};
+use cli::{Diff, Display, Format, Request, Show, Track};
 
 fn main() -> ExitCode {
     let request = match cli::parse(std::env::args().skip(1)) {
@@ -64,6 +64,15 @@ fn render_options(display: &Display) -> RenderOptions {
     options
 }
 
+/// The report in the asked format.
+fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
+    let options = render_options(display);
+    match display.format {
+        Format::Text => render_text(head, base, &options),
+        Format::Json => render_json(head, base, &options),
+    }
+}
+
 fn read_options(pdb: Option<&Path>) -> ReadOptions {
     let mut options = ReadOptions::default();
     options.pdb = pdb.map(Path::to_owned);
@@ -77,11 +86,7 @@ fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    Ok(Record::new(
-        Conditions::new(name, "", "", ""),
-        path.display().to_string(),
-        analysis,
-    ))
+    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis))
 }
 
 fn failure(path: &Path, error: Error) -> Failure {
@@ -115,22 +120,24 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failu
 
 fn run_show(show: &Show) -> Result<String, Failure> {
     let head = executable(&show.file, show.pdb.as_deref())?;
-    Ok(render_text(
-        &head,
-        Base::None,
-        &render_options(&show.display),
-    ))
+    Ok(render(&head, Base::None, &show.display))
 }
 
 fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
     let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
     let comparison = compare(&old.analysis, &new.analysis);
+    // An executable has no commit; its path stands for it in the report.
+    let label = if old.commit.is_empty() {
+        diff.old.display().to_string()
+    } else {
+        old.commit.clone()
+    };
     let base = Base::Found {
-        commit: &old.commit,
+        commit: &label,
         comparison: &comparison,
     };
-    Ok(render_text(&new, base, &render_options(&diff.display)))
+    Ok(render(&new, base, &diff.display))
 }
 
 fn run_track(track: &Track) -> Result<String, Failure> {
@@ -170,7 +177,13 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         (Some((commit, Lookup::Unreadable(error))), None) => Base::Unreadable { commit, error },
         (Some((commit, _)), None) => Base::Missing { commit },
     };
-    let mut report = render_text(&head, base, &render_options(&track.display));
-    report.extend(notes);
+    let mut report = render(&head, base, &track.display);
+    match track.display.format {
+        Format::Text => report.extend(notes),
+        // stdout stays one JSON document; the notes go to stderr.
+        Format::Json => notes
+            .iter()
+            .for_each(|note| eprint!("mono-watch: {}", note.trim_start())),
+    }
     Ok(report)
 }

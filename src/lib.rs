@@ -32,4 +32,4 @@ pub use compare::{Change, ChangeStatus, Comparison, compare};
 pub use error::{Error, IoOperation};
 pub use read::{Analysis, Group, ReadOptions, SizeSource, analyze, analyze_file, analyze_pe};
 pub use record::{Cache, Conditions, Lookup, Record};
-pub use report::{Base, Breakdown, RenderOptions, breakdown, render_text};
+pub use report::{Base, Breakdown, RenderOptions, breakdown, render_json, render_text};

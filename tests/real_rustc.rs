@@ -414,3 +414,52 @@ fn diff_compares_executables_and_records_alike() {
     assert!(ok);
     assert!(stdout.contains("  base aaaaaaaaa\n"), "{stdout}");
 }
+
+/// `--format json` gives one JSON document on stdout for every command.
+#[test]
+fn every_command_writes_json() {
+    let dir = scratch("json");
+    let binary = build(&dir, "app", PROGRAM);
+    let binary = binary.display().to_string();
+    let cache = dir.join("cache").display().to_string();
+    let track = [
+        "track",
+        &binary,
+        "--name",
+        "app",
+        "--triple",
+        "t",
+        "--rustc",
+        "r",
+        "--build-conditions",
+        "",
+        "--commit",
+        "aaaaaaaaaaaa",
+        "--cache-dir",
+        &cache,
+        "--format",
+        "json",
+    ];
+    for args in [
+        &["show", &binary, "--format", "json"][..],
+        &["diff", &binary, &binary, "--format=json"],
+        &track,
+        &[&track[..], &["--base", "aaaaaaaaaaaa"]].concat(),
+    ] {
+        let (ok, stdout, stderr) = tool(args);
+        assert!(ok, "{args:?}: {stderr}");
+        let value: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+        assert_eq!(value["format"], "mono-watch-report");
+        let widen = value["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["key"].as_str().is_some_and(|k| k.ends_with("::widen")))
+            .expect("widen");
+        assert_eq!(widen["copies"], 2, "{args:?}");
+    }
+    let (_, stdout, _) = tool(&[&track[..], &["--base", "aaaaaaaaaaaa"]].concat());
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["base"]["status"], "found");
+    assert_eq!(value["changes"], serde_json::json!([]));
+}
