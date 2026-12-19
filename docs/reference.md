@@ -39,14 +39,19 @@ built with the parent's profile and lock, not the ones you meant to watch.
 
 Pass the executable **before it is stripped**. mono-watch needs the symbol
 table; a stripped executable is reported as `no function symbols ...
-(stripped executable?)` with exit status 2. If your profile sets
+(stripped executable?)` with exit status 1. If your profile sets
 `strip = true` or `strip = "symbols"`, build a copy with
 `CARGO_PROFILE_RELEASE_STRIP=none`, or point mono-watch at the unstripped file
 your packaging step starts from.
 
-Exit status: 0 on success, 2 when the executable cannot be analyzed (one
-line on stderr), 64 on a usage error. A record that cannot be written is a
-note in the table, not a failure.
+| Exit status | When | stderr |
+| --- | --- | --- |
+| 0 | success, including `diff` across other build conditions | notes only (`--format json`) |
+| 1 | an input cannot be read or analyzed | `mono-watch: <file or name>: <reason>`, one line |
+| 2 | a usage error (unknown option, missing value, ...) | `mono-watch: <reason>`, then `For more information, try '--help'.` |
+
+These are the statuses Cargo and clap-based tools use. A record that cannot
+be written is a note in the table, not a failure.
 
 Records are compared only when the target, `rustc` and build conditions are
 the same, so a toolchain update starts a new series instead of showing a
@@ -125,7 +130,7 @@ A value can follow its option (`--name app`) or be joined to it with `=`
 file. An unknown command or option, a wrong number of files, a missing
 value, a missing required option, an option given twice, or an option name
 in the place of a value (`--name --top 3`, most likely a value left out) is a
-usage error (exit status 64). `--help` and `--version` count only where an
+usage error (exit status 2). `--help` and `--version` count only where an
 option is expected.
 
 ### From 0.1
@@ -137,9 +142,19 @@ option is expected.
 | `mono-watch --binary <path> ...` | `mono-watch track <path> ...` |
 | `--head <commit>` | `--commit <commit>` |
 | `--json-out <path>` | `--record-out <path>` |
+| exit status 2 when an input cannot be analyzed, 64 on a usage error | 1 and 2, as Cargo and clap |
+| a heading of `rustc rustc 1.x` when given the whole `rustc -V` | `rustc` once |
 
 Records written by 0.1 (schema 1) are read by 0.2 unchanged, at the same
 path in the cache.
+
+The `rustc` value is part of a record's path. The 0.1 README passed only the
+version (`rustc -V | cut -d' ' -f2`, such as `1.100.1`); the 0.2 README
+passes the whole line (`rustc -V`, such as `rustc 1.100.1 (20ddd0171
+2026-11-25)`), so two nightlies of one version are kept apart. Pass the same
+value as before and the series goes on; switch to the whole line and the
+first run after the switch finds no base record (`base: missing`), and the
+series continues from there.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
 `analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
@@ -163,7 +178,7 @@ one of these to change, please open an issue describing the case.
 `--format json` writes the report as one JSON object on one line on stdout,
 for every command. Notes that the text report would show (a record that
 could not be saved) go to stderr, so stdout is always one JSON document.
-Errors are the same as with text: one line on stderr and exit status 2.
+Errors are the same as with text: one line on stderr and exit status 1.
 
 The JSON lists every group and every change; `--top` and `--top-increase`
 shape only the text tables. Two cases that look alike in a table are
@@ -203,7 +218,8 @@ schema 1, and does not change in 0.2.
 | `breakdown.own_given` | boolean | whether `--own-crates` was given; without it `own` is 0 and your code is in `other` |
 | `base` | object | what the report is compared with |
 | `base.status` | string | `found`, `missing` (no record for the commit under the same conditions), `unreadable` (a record exists but cannot be used) or `none` (no base asked for) |
-| `base.commit` | string or null | the base commit (`diff`: the commit of OLD, or its path for an executable); null for `none` |
+| `base.commit` | string or null | the base commit (`diff`: the commit of the OLD record); null for `none` and for an executable |
+| `base.path` | string or null | `diff`: the path of OLD when it is an executable; null otherwise |
 | `base.reason` | string or null | why the record is `unreadable`; null otherwise |
 | `base.conditions` | string or null | `same`, `differ` (see `conditions_differ`) or `unknown` (an executable records no conditions); null unless `found` |
 | `base.conditions_differ` | array or null | the conditions that differ between the base and the target, out of `triple`, `rustc` and `build_conditions`; empty unless `conditions` is `differ`; null unless `found` |
@@ -246,9 +262,9 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release
 ```
 
 Line tables do not change the generated code. Without them mono-watch stops
-with exit status 2 and one line, `no procedure records for the executable's
+with exit status 1 and one line, `no procedure records for the executable's
 own code in the PDB`, instead of a table that misses those copies. A missing
-PDB is also exit status 2 (`cannot find the PDB ...`). When mono-watch
+PDB is also exit status 1 (`cannot find the PDB ...`). When mono-watch
 cannot tell which objects are your crate's (an unusual linker), it reads
 every function the PDB names, and stops only if the PDB has no procedure
 records at all. Sizes on Windows are the PDB procedure lengths, cut at the

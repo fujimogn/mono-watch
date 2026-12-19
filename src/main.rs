@@ -2,9 +2,10 @@
 //! difference between two, or record one per commit and compare it with a
 //! base record.
 //!
-//! Exit status: 0 on success, 2 when an input cannot be analyzed (the reason
-//! is one line on stderr), 64 on a usage error. A record that cannot be
-//! written is a note in the report, not a failure.
+//! Exit status, as Cargo and clap use them: 0 on success, 1 when an input
+//! cannot be read or analyzed, 2 on a usage error. Either error is one line
+//! on stderr (a usage error adds a pointer to `--help`). A record that
+//! cannot be written is a note in the report, not a failure.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -23,8 +24,11 @@ fn main() -> ExitCode {
     let request = match cli::parse(std::env::args().skip(1)) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("mono-watch: {}\n{}", error.reason, error.usage);
-            return ExitCode::from(64);
+            eprintln!(
+                "mono-watch: {}\n\nFor more information, try '--help'.",
+                error.reason
+            );
+            return ExitCode::from(2);
         }
     };
     let result = match request {
@@ -47,7 +51,7 @@ fn main() -> ExitCode {
         }
         Err((what, reason)) => {
             eprintln!("mono-watch: {what}: {reason}");
-            ExitCode::from(2)
+            ExitCode::FAILURE
         }
     }
 }
@@ -131,14 +135,10 @@ fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
     let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
     let comparison = compare(&old.analysis, &new.analysis);
-    // An executable has no commit; its path stands for it in the report.
-    let label = if old.commit.is_empty() {
-        diff.old.display().to_string()
-    } else {
-        old.commit.clone()
-    };
+    // An executable has no commit; its path names it instead.
     let base = Base::Found {
-        commit: &label,
+        commit: &old.commit,
+        path: old.commit.is_empty().then_some(diff.old.as_path()),
         comparison: &comparison,
         conditions: known(&old).then_some(&old.conditions),
     };
@@ -181,6 +181,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         // The base record was found under the head's own conditions.
         (Some((commit, _)), Some(comparison)) => Base::Found {
             commit,
+            path: None,
             comparison,
             conditions: Some(&head.conditions),
         },

@@ -22,7 +22,10 @@ pub enum Base<'a> {
     /// Conditions that differ from the head's are named in the report; the
     /// comparison is made either way.
     Found {
+        /// The base commit; empty for an executable, which has none.
         commit: &'a str,
+        /// The file the base was read from, when it has no commit.
+        path: Option<&'a std::path::Path>,
         comparison: &'a Comparison,
         conditions: Option<&'a Conditions>,
     },
@@ -140,6 +143,11 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     let mut out = String::new();
     let comparison = base.comparison();
     let base_text = match base {
+        Base::Found {
+            commit: "",
+            path: Some(path),
+            ..
+        } => format!("base {}", path.display()),
         Base::Found { commit, .. } => format!("base {}", short(commit)),
         Base::Missing { commit } => format!("base: missing ({})", short(commit)),
         Base::Unreadable { commit, error } => {
@@ -151,13 +159,13 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     let _ = write!(out, "mono-watch: {}", c.name);
     match (c.triple.is_empty(), c.rustc.is_empty()) {
         (false, false) => {
-            let _ = write!(out, " ({}, rustc {})", c.triple, c.rustc);
+            let _ = write!(out, " ({}, {})", c.triple, rustc_label(&c.rustc));
         }
         (false, true) => {
             let _ = write!(out, " ({})", c.triple);
         }
         (true, false) => {
-            let _ = write!(out, " (rustc {})", c.rustc);
+            let _ = write!(out, " ({})", rustc_label(&c.rustc));
         }
         (true, true) => {}
     }
