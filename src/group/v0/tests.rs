@@ -13,7 +13,7 @@ use crate::reference::group_key as reference_key;
 
 /// Whether the printer handled `raw` itself, without falling back.
 fn handled(raw: &str) -> bool {
-    demangle(raw, &mut String::new())
+    demangle(raw, &mut String::new(), &mut Vec::new())
 }
 
 fn assert_same_key(raw: &str) {
@@ -300,7 +300,8 @@ impl Generator {
     fn ty(&mut self) {
         let start = self.sym.len();
         if !self.spend() || self.random.one_in(3) {
-            self.sym.push(char::from(b"bceuaslxnihtmyojfdzp"[self.random.below(20)]));
+            self.sym
+                .push(char::from(b"bceuaslxnihtmyojfdzp"[self.random.below(20)]));
             return;
         }
         if self.backref(|g| &g.types) {
@@ -452,7 +453,8 @@ impl Generator {
                 if self.random.one_in(5) {
                     self.sym.push_str("10000000000000000_");
                 } else {
-                    self.sym.push_str(&format!("{:x}_", self.random.next() % 100));
+                    self.sym
+                        .push_str(&format!("{:x}_", self.random.next() % 100));
                 }
             }
             3 => {
@@ -533,7 +535,10 @@ fn generated_symbols_match_the_reference() {
     }
     // Most generated symbols are what rustc could write; the fast path must
     // take them rather than fall back.
-    assert!(fast > cases / 2, "only {fast} of {cases} took the fast path");
+    assert!(
+        fast > cases / 2,
+        "only {fast} of {cases} took the fast path"
+    );
 }
 
 #[test]
@@ -570,6 +575,24 @@ fn deep_and_long_symbols_match_the_reference() {
         assert_same_key(&nested);
         let types = format!("_RINvCs_1m1f{}h{}E", "A".repeat(depth), "j1_".repeat(depth));
         assert_same_key(&types);
+    }
+    // A target printed again through a backref inside a left-out list is
+    // not parsed again; its depth still counts, also when it holds such
+    // backrefs itself. The reference's error stays inside the backref.
+    for wrap in (230..=260).step_by(3) {
+        let mut sym = "NvINvCs_1m1f".to_owned();
+        let deep = sym.len();
+        sym.push_str(&format!("{}h{}", "A".repeat(240), "j1_".repeat(240)));
+        let pair = sym.len();
+        sym.push_str(&format!("TB{0}B{0}E", base62(deep as u64)));
+        sym.push_str(&format!("TB{}E", base62(pair as u64)));
+        sym.push_str(&format!(
+            "{}TB{}E{}E1g",
+            "A".repeat(wrap),
+            base62(pair as u64),
+            "j1_".repeat(wrap)
+        ));
+        assert_same_key(&format!("_R{sym}"));
     }
     for levels in [5, 15, 18, 19, 20, 21, 25] {
         let mut sym = "INvCs_1m1f".to_owned();

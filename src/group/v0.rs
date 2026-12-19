@@ -11,8 +11,9 @@
 //! `rustc-demangle`: a symbol the reference rejects or prints with an error,
 //! a symbol near its depth or size limit, a non-alphanumeric or punycode
 //! identifier, a `<` or `>` inside a char or string constant, and a type
-//! argument list after text that the stripper would not read as a path.
-//! Real symbols from rustc take none of those exits.
+//! argument list after text that the stripper would not read as a path,
+//! or right before the `}` of a constant. Of the symbols rustc writes, only
+//! a `'<'` or `'>'` const argument takes one of those exits.
 
 /// The reference's limit on nested paths, types, constants and backrefs.
 const MAX_DEPTH: u32 = 500;
@@ -26,11 +27,19 @@ const MAX_BOUND_LIFETIMES: u64 = 1_000;
 /// Returns `false`, with `out` in any state, when `raw` is not a v0 symbol
 /// or the result might differ from `rustc-demangle` followed by the
 /// stripper; the caller then demangles `raw` with `rustc-demangle`.
-pub(super) fn demangle(raw: &str, out: &mut String) -> bool {
+///
+/// `seen` is scratch space kept between calls to save allocations.
+pub(super) fn demangle(raw: &str, out: &mut String, seen: &mut Vec<Seen>) -> bool {
     out.clear();
+    seen.clear();
     let mut symbol = raw;
-    // ThinLTO's `.llvm.<hex>` ending is dropped before anything else.
-    if let Some(at) = symbol.find(".llvm.") {
+    // ThinLTO's `.llvm.<hex>` ending is dropped before anything else. Most
+    // symbols have no `.`, which is cheaper to look for than the word.
+    if let Some(at) = symbol
+        .contains('.')
+        .then(|| symbol.find(".llvm."))
+        .flatten()
+    {
         let ending = &symbol[at + ".llvm.".len()..];
         if ending
             .bytes()
@@ -47,8 +56,11 @@ pub(super) fn demangle(raw: &str, out: &mut String) -> bool {
     }
     let mut printer = Printer {
         sym: inner.as_bytes(),
+        source: inner,
         next: 0,
         depth: 0,
+        deepest: 0,
+        seen,
         print: true,
         emit: true,
         out,
@@ -84,10 +96,35 @@ struct Bail;
 
 type Step<T = ()> = Result<T, Bail>;
 
+/// A backref target already printed without an error, with what printing
+/// it again needs: no lifetime of it was out of range with
+/// `bound_lifetimes` bound, it went `depth` levels deeper and counted
+/// `size` bytes.
+pub(super) struct Seen {
+    at: usize,
+    kind: Kind,
+    bound_lifetimes: u32,
+    depth: u32,
+    size: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Path,
+    Type,
+    Const,
+    DynTrait,
+}
+
 struct Printer<'s, 'o> {
     sym: &'s [u8],
+    /// `sym` as text, all ASCII.
+    source: &'s str,
     next: usize,
     depth: u32,
+    /// The largest `depth` so far.
+    deepest: u32,
+    seen: &'o mut Vec<Seen>,
     /// Whether the reference prints here (its `out` is `Some`). It does not
     /// inside an impl path or the instantiating crate, and then neither
     /// follows backrefs nor checks lifetimes.
@@ -129,6 +166,7 @@ impl<'s> Printer<'s, '_> {
         if self.depth > MAX_DEPTH {
             return Err(Bail);
         }
+        self.deepest = self.deepest.max(self.depth);
         Ok(())
     }
 
@@ -136,12 +174,12 @@ impl<'s> Printer<'s, '_> {
         self.depth -= 1;
     }
 
-    fn hex_nibbles(&mut self) -> Step<&'s [u8]> {
+    fn hex_nibbles(&mut self) -> Step<&'s str> {
         let start = self.next;
         loop {
             match self.byte()? {
                 b'0'..=b'9' | b'a'..=b'f' => {}
-                b'_' => return Ok(&self.sym[start..self.next - 1]),
+                b'_' => return self.source.get(start..self.next - 1).ok_or(Bail),
                 _ => return Err(Bail),
             }
         }
@@ -178,9 +216,9 @@ impl<'s> Printer<'s, '_> {
         self.opt_integer_62(b's')
     }
 
-    fn namespace(&mut self) -> Step<Option<u8>> {
+    fn namespace(&mut self) -> Step<Option<&'s str>> {
         match self.byte()? {
-            ns @ b'A'..=b'Z' => Ok(Some(ns)),
+            b'A'..=b'Z' => Ok(self.source.get(self.next - 1..self.next)),
             b'a'..=b'z' => Ok(None),
             _ => Err(Bail),
         }
@@ -204,12 +242,12 @@ impl<'s> Printer<'s, '_> {
         self.eat(b'_');
         let start = self.next;
         self.next = self.next.checked_add(len).ok_or(Bail)?;
-        let text = self.sym.get(start..self.next).ok_or(Bail)?;
+        let text = self.source.get(start..self.next).ok_or(Bail)?;
         if punycode {
             // The reference rejects an empty punycode part.
             let part = text
-                .iter()
-                .rposition(|&b| b == b'_')
+                .bytes()
+                .rposition(|b| b == b'_')
                 .map_or(text, |at| &text[at + 1..]);
             if part.is_empty() {
                 return Err(Bail);
@@ -276,17 +314,10 @@ impl<'s> Printer<'s, '_> {
         if !self.print {
             return Ok(());
         }
-        if ident.punycode
-            || !ident
-                .text
-                .iter()
-                .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        if ident.punycode || !is_word(ident.text) {
             return Err(Bail);
         }
-        // The check above leaves only ASCII.
-        let text = std::str::from_utf8(ident.text).map_err(|_| Bail)?;
-        self.put(text);
+        self.put(ident.text);
         Ok(())
     }
 
@@ -321,20 +352,32 @@ impl<'s> Printer<'s, '_> {
         if !self.print {
             return Ok(());
         }
-        self.put("'");
-        if index == 0 {
-            self.put("_");
-            return Ok(());
-        }
-        let depth = u64::from(self.bound_lifetimes)
-            .checked_sub(index)
-            .ok_or(Bail)?;
-        if depth < 26 {
-            let letter = [b'a' + u8::try_from(depth).map_err(|_| Bail)?];
-            self.put(std::str::from_utf8(&letter).map_err(|_| Bail)?);
-        } else {
-            self.put("_");
-            self.put_number(depth);
+        let depth = match index {
+            0 => None,
+            _ => Some(
+                u64::from(self.bound_lifetimes)
+                    .checked_sub(index)
+                    .ok_or(Bail)?,
+            ),
+        };
+        // The name depends on the binders around it; count the longest,
+        // `'_` and 20 digits, so that the size of a backref target does not.
+        self.skip(22);
+        if self.emit {
+            self.out.push('\'');
+            match depth {
+                None => self.out.push('_'),
+                Some(depth @ 0..26) => {
+                    self.out
+                        .push(char::from(b'a' + u8::try_from(depth).map_err(|_| Bail)?));
+                }
+                Some(depth) => {
+                    self.out.push('_');
+                    let size = self.size;
+                    self.put_number(depth);
+                    self.size = size;
+                }
+            }
         }
         Ok(())
     }
@@ -364,17 +407,53 @@ impl<'s> Printer<'s, '_> {
 
     // Printing, as the reference's `Printer`.
 
-    fn backref_then(&mut self, print: impl FnOnce(&mut Self) -> Step) -> Step {
+    /// Prints what a backref points to, as the reference does.
+    ///
+    /// Inside a left-out list nothing is written, so printing a target again
+    /// only repeats checks that cannot fail where they passed before: the
+    /// same bytes parse the same way, and a lifetime in range stays in range
+    /// under more binders. Only the depth and the size depend on where the
+    /// target is printed, and those are added from the first time.
+    fn backref_then(&mut self, kind: Kind, print: impl FnOnce(&mut Self) -> Step) -> Step {
         let target = self.backref()?;
         if !self.print {
             return Ok(());
         }
-        let (next, depth) = (self.next, self.depth);
+        if !self.emit
+            && let Some(seen) = self.seen.iter().find(|seen| {
+                seen.at == target
+                    && seen.kind == kind
+                    && seen.bound_lifetimes <= self.bound_lifetimes
+            })
+        {
+            let deepest = self.depth + 1 + seen.depth;
+            if deepest > MAX_DEPTH {
+                return Err(Bail);
+            }
+            self.deepest = self.deepest.max(deepest);
+            // An open list of a `dyn` trait adds a `<` and a `>`.
+            self.size = self.size.saturating_add(seen.size.saturating_add(2));
+            return if self.size > MAX_SIZE {
+                Err(Bail)
+            } else {
+                Ok(())
+            };
+        }
+        let (next, depth, deepest, size) = (self.next, self.depth, self.deepest, self.size);
         self.next = target;
         self.depth += 1;
+        self.deepest = self.depth;
         print(self)?;
+        self.seen.push(Seen {
+            at: target,
+            kind,
+            bound_lifetimes: self.bound_lifetimes,
+            depth: self.deepest - (depth + 1),
+            size: self.size - size,
+        });
         self.next = next;
         self.depth = depth;
+        self.deepest = self.deepest.max(deepest);
         Ok(())
     }
 
@@ -438,9 +517,9 @@ impl<'s> Printer<'s, '_> {
                     Some(ns) => {
                         self.put("::{");
                         self.put(match ns {
-                            b'C' => "closure",
-                            b'S' => "shim",
-                            _ => std::str::from_utf8(std::slice::from_ref(&ns)).map_err(|_| Bail)?,
+                            "C" => "closure",
+                            "S" => "shim",
+                            other => other,
                         });
                         if !name.text.is_empty() {
                             self.put(":");
@@ -485,7 +564,7 @@ impl<'s> Printer<'s, '_> {
                 self.put(">");
                 self.close_list(emit);
             }
-            b'B' => self.backref_then(|this| this.path(in_value))?,
+            b'B' => self.backref_then(Kind::Path, |this| this.path(in_value))?,
             _ => return Err(Bail),
         }
         self.pop_depth();
@@ -561,7 +640,7 @@ impl<'s> Printer<'s, '_> {
                     self.lifetime(index)?;
                 }
             }
-            b'B' => self.backref_then(Self::ty)?,
+            b'B' => self.backref_then(Kind::Type, Self::ty)?,
             b'W' => {
                 self.ty()?;
                 self.put(" is ");
@@ -580,7 +659,7 @@ impl<'s> Printer<'s, '_> {
         let is_unsafe = self.eat(b'U');
         let abi = if self.eat(b'K') {
             if self.eat(b'C') {
-                Some(&b"C"[..])
+                Some("C")
             } else {
                 let abi = self.ident()?;
                 if abi.text.is_empty() || abi.punycode {
@@ -595,11 +674,10 @@ impl<'s> Printer<'s, '_> {
             self.put("unsafe ");
         }
         if let Some(abi) = abi {
-            if !abi.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_') {
+            if !is_word(abi) {
                 return Err(Bail);
             }
             self.put("extern \"");
-            let abi = std::str::from_utf8(abi).map_err(|_| Bail)?;
             for (i, part) in abi.split('_').enumerate() {
                 if i > 0 {
                     self.put("-");
@@ -622,7 +700,7 @@ impl<'s> Printer<'s, '_> {
     fn path_maybe_open_generics(&mut self) -> Step<bool> {
         if self.eat(b'B') {
             let mut open = false;
-            self.backref_then(|this| {
+            self.backref_then(Kind::DynTrait, |this| {
                 open = this.path_maybe_open_generics()?;
                 Ok(())
             })?;
@@ -777,7 +855,7 @@ impl<'s> Printer<'s, '_> {
                     _ => return Err(Bail),
                 }
             }
-            b'B' => self.backref_then(|this| this.constant(in_value))?,
+            b'B' => self.backref_then(Kind::Const, |this| this.constant(in_value))?,
             _ => return Err(Bail),
         }
         if braced {
@@ -798,7 +876,7 @@ impl<'s> Printer<'s, '_> {
             Some(value) => self.put_number(value),
             None => {
                 self.put("0x");
-                self.put(std::str::from_utf8(nibbles).map_err(|_| Bail)?);
+                self.put(nibbles);
             }
         }
         Ok(())
@@ -810,8 +888,11 @@ impl<'s> Printer<'s, '_> {
             return Err(Bail);
         }
         let bytes: Vec<u8> = nibbles
-            .chunks_exact(2)
-            .map(|pair| (hex_value(pair[0]) << 4) | hex_value(pair[1]))
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[high, low]| (hex_value(high) << 4) | hex_value(low))
             .collect();
         let text = std::str::from_utf8(&bytes).map_err(|_| Bail)?;
         self.put_quoted('"', text.chars())
@@ -819,7 +900,7 @@ impl<'s> Printer<'s, '_> {
 }
 
 struct Ident<'s> {
-    text: &'s [u8],
+    text: &'s str,
     punycode: bool,
 }
 
@@ -850,6 +931,11 @@ fn basic_type(tag: u8) -> Option<&'static str> {
     })
 }
 
+/// ASCII letters, digits and `_`.
+fn is_word(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn hex_value(nibble: u8) -> u8 {
     match nibble {
         b'0'..=b'9' => nibble - b'0',
@@ -858,8 +944,12 @@ fn hex_value(nibble: u8) -> u8 {
 }
 
 /// The value of lowercase hex nibbles, or `None` past 64 bits.
-fn parse_unsigned(nibbles: &[u8]) -> Option<u64> {
-    let start = nibbles.iter().position(|&b| b != b'0').unwrap_or(nibbles.len());
+fn parse_unsigned(nibbles: &str) -> Option<u64> {
+    let nibbles = nibbles.as_bytes();
+    let start = nibbles
+        .iter()
+        .position(|&b| b != b'0')
+        .unwrap_or(nibbles.len());
     let nibbles = &nibbles[start..];
     if nibbles.len() > 16 {
         return None;

@@ -25,6 +25,7 @@ pub(crate) struct Keys {
     braces: String,
     key: String,
     frames: Vec<Frame>,
+    seen: Vec<v0::Seen>,
 }
 
 impl Keys {
@@ -35,13 +36,14 @@ impl Keys {
             braces,
             key,
             frames,
+            seen,
         } = self;
-        // A name that does not demangle (a Windows PDB procedure, which is
+        // A v0 symbol is written without the type argument lists that are
+        // stripped below; other Rust symbols take the full demangling. A
+        // name that does not demangle (a Windows PDB procedure, which is
         // already readable) is normalized the same way; C symbols have
         // nothing to normalize.
-        // A v0 symbol is written without the type argument lists that are
-        // stripped below; the rest take the full demangling.
-        let name = if v0::demangle(raw, demangled) {
+        let name = if v0::demangle(raw, demangled, seen) {
             demangled.as_str()
         } else {
             match rustc_demangle::try_demangle(raw) {
