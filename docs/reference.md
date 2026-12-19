@@ -20,9 +20,12 @@ instead of `impl Trait`, or reducing the number of types a function is called
 with.
 
 Function sizes are `st_size` on ELF, cut at the next symbol, and approximate on
-Mach-O (the distance to the next symbol). ELF mapping symbols on aarch64 (`$x`,
-`$d`) are not supported yet; reading aarch64 Linux executables is outside the
-tested range.
+Mach-O (the distance to the next symbol). On aarch64 ELF, the mapping symbols
+the assembler puts inside functions (`$x` where code starts, `$d` at a
+literal pool) are neither functions nor where one ends, so a function keeps
+its whole `st_size`. Linux x86_64 and aarch64, macOS arm64 and Windows x86_64
+are each tested on every change, with the same program and the same expected
+copies.
 
 A function that the compiler inlined everywhere has no symbol of its own, so
 its copies are outside every count in the table; their bytes show up inside
