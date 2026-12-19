@@ -77,22 +77,17 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     let mut out = String::new();
     let comparison = base.comparison();
     let base_text = match base {
-        Base::Found { commit, .. } => format!("base {} (merge-base)", short(commit)),
-        Base::Missing { commit } => {
-            format!("no base (no record for merge-base {})", short(commit))
-        }
+        Base::Found { commit, .. } => format!("base {}", short(commit)),
+        Base::Missing { commit } => format!("base: missing ({})", short(commit)),
         Base::Unreadable { commit, error } => {
-            format!(
-                "no base (record for merge-base {} is unreadable: {error})",
-                short(commit)
-            )
+            format!("base: unreadable ({}): {error}", short(commit))
         }
-        Base::None => "no base (no merge-base)".to_owned(),
+        Base::None => "base: none".to_owned(),
     };
     let c = &head.conditions;
     let _ = writeln!(
         out,
-        "mono-watch: {} ({}, rustc {})  {base_text}",
+        "mono-watch: {} ({}, rustc {})\n  {base_text}",
         c.name, c.triple, c.rustc
     );
     let delta = comparison.map_or(String::new(), |c| {

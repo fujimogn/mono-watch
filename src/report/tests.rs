@@ -40,7 +40,7 @@ fn report_shows_increases_unattributed_and_copies() {
         },
         &options(&["a".to_owned()]),
     );
-    assert!(text.contains("base feedfacec (merge-base)"), "{text}");
+    assert!(text.contains("  base feedfacec\n"), "{text}");
     assert!(text.contains("__text 1,200 B (+200 B, +20.0%)"), "{text}");
     assert!(text.contains("+300 B"), "{text}");
     assert!(text.contains("a::new  copies 0→1  [NEW]"), "{text}");
@@ -66,10 +66,7 @@ fn report_without_base_shows_absolute_values_only() {
         },
         &options(&[]),
     );
-    assert!(
-        text.contains("no base (no record for merge-base feedfacec)"),
-        "{text}"
-    );
+    assert!(text.contains("  base: missing (feedfacec)\n"), "{text}");
     assert!(!text.contains("top increases"), "{text}");
 }
 
@@ -121,13 +118,11 @@ fn report_names_why_the_base_is_unusable() {
         &options(&[]),
     );
     assert!(
-        text.contains(
-            "no base (record for merge-base feedfacec is unreadable: record schema is not 1)"
-        ),
+        text.contains("  base: unreadable (feedfacec): record schema is not 1\n"),
         "{text}"
     );
     let none = render_text(&head, Base::None, &options(&[]));
-    assert!(none.contains("no base (no merge-base)"), "{none}");
+    assert!(none.contains("  base: none\n"), "{none}");
 }
 
 fn options(own: &[String]) -> RenderOptions {
@@ -173,4 +168,30 @@ fn render_options_default_to_the_command_line_defaults() {
     let options = RenderOptions::default();
     assert_eq!((options.top, options.top_increase), (20, 5));
     assert!(options.own_crates.is_empty());
+}
+
+/// The base is whatever record the caller passes; the report does not call
+/// it the merge-base.
+#[test]
+fn the_report_never_calls_the_base_the_merge_base() {
+    let head = record("c", 1_200, &[("a::f", 3, 900)]);
+    let comparison = compare(&head.analysis, &head.analysis);
+    let error = crate::Error::Record("broken".to_owned());
+    for base in [
+        Base::None,
+        Base::Missing {
+            commit: "feedfacecafe",
+        },
+        Base::Unreadable {
+            commit: "feedfacecafe",
+            error: &error,
+        },
+        Base::Found {
+            commit: "feedfacecafe",
+            comparison: &comparison,
+        },
+    ] {
+        let text = render_text(&head, base, &RenderOptions::default());
+        assert!(!text.contains("merge-base"), "{text}");
+    }
 }
