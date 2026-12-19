@@ -122,7 +122,7 @@ built otherwise is `base: missing`.
 | `<FILE>` | yes | | executable to read (unstripped) |
 | `--name <name>` | yes | | name used in the table and the record path |
 | `--triple <triple>` | yes | | target triple; records of different triples are kept apart |
-| `--rustc <version>` | yes | | `rustc` version; records of different toolchains are kept apart |
+| `--rustc <version>` | yes | | all of `rustc -V`, such as `rustc 1.100.1 (20ddd0171 2026-11-25)`; records of different toolchains are kept apart |
 | `--build-conditions <text>` | yes | | anything else that changes code generation (profile settings, `RUSTFLAGS`); may be empty; records of different conditions are kept apart |
 | `--commit <commit>` | yes | | commit the executable was built from |
 | `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
@@ -308,12 +308,13 @@ a program, and `--name=value` works in every shell.
 
 ## Cost
 
-Analysis of a 10 MB executable with about 10,000 functions takes about 11 ms,
-most of it demangling. Built in release, the whole command runs in 0.02-0.03
-s. In a project check, the release build of the watched executables costs far
-more than the analysis. Conditions and the per-phase numbers are in the
-[0.1.0 release notes](release/v0-1-0.md#measured); 0.1.1 cut the
-instructions of one run by 29.4% ([0.1.1 release notes](release/v0-1-1.md#performance)).
+As of 0.2.0, one `track` run on an 8.2 MB ELF executable takes 122.4
+million user-space instructions, 28% fewer than 0.1.1, and on a 1.6 MB one
+34.0 million ([0.2.0 release notes](release/v0-2-0.md#performance)). In a
+project check, the release build of the watched executables costs far more
+than the analysis. Wall time and the per-phase numbers of 0.1.0 are in the
+[0.1.0 release notes](release/v0-1-0.md#measured), and 0.1.1's 29.4% cut in
+the [0.1.1 release notes](release/v0-1-1.md#performance).
 
 When a debug build runs mono-watch (an `xtask`, say), set `opt-level = 3`
 for it and the crates that read the executable; unoptimized, one run took
