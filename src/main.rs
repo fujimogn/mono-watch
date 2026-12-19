@@ -1,11 +1,13 @@
-//! `mono-watch`: analyze one built executable, record it, and compare it
-//! with the record of a base commit.
+//! `mono-watch`: show the duplicated functions of one executable, the
+//! difference between two, or record one per commit and compare it with a
+//! base record.
 //!
-//! Exit status: 0 on success, 2 when the executable cannot be analyzed
-//! (the reason is one line on stderr), 64 on a usage error. A record or
-//! JSON file that cannot be written is a note in the report, not a failure.
+//! Exit status: 0 on success, 2 when an input cannot be analyzed (the reason
+//! is one line on stderr), 64 on a usage error. A record that cannot be
+//! written is a note in the report, not a failure.
 
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
@@ -13,170 +15,146 @@ use mono_watch::{
     compare, render_text,
 };
 
-const USAGE: &str = "usage: mono-watch [--help] [--version] --binary <path> --name <name> --triple <triple> --rustc <version> \
---build-conditions <text> --head <commit> --cache-dir <dir> [--base <commit>] [--no-record] \
-[--top <n>] [--top-increase <n>] [--own-crates <a,b>] [--json-out <path>]";
+mod cli;
 
-struct Args {
-    binary: PathBuf,
-    name: String,
-    triple: String,
-    rustc: String,
-    build_conditions: String,
-    head: String,
-    cache_dir: PathBuf,
-    base: Option<String>,
-    record: bool,
-    top: usize,
-    top_increase: usize,
-    own_crates: Vec<String>,
-    json_out: Option<PathBuf>,
-}
+use cli::{Diff, Display, Request, Show, Track};
 
-/// What the command line asks for.
-enum Request {
-    Run(Box<Args>),
-    Help,
-    Version,
-}
-
-/// Options that take a value, without the leading `--`.
-const VALUED: [&str; 12] = [
-    "binary",
-    "name",
-    "triple",
-    "rustc",
-    "build-conditions",
-    "head",
-    "cache-dir",
-    "base",
-    "top",
-    "top-increase",
-    "own-crates",
-    "json-out",
-];
-/// Options without a value.
-const SWITCHES: [&str; 5] = ["--no-record", "--help", "-h", "--version", "-V"];
-
-/// Whether `text` is exactly one of the option names.
-fn is_option_name(text: &str) -> bool {
-    SWITCHES.contains(&text)
-        || text
-            .strip_prefix("--")
-            .is_some_and(|name| VALUED.contains(&name))
-}
-
-/// Reads the arguments in order. `--help` and `--version` count only where an
-/// option is expected; in the place of a value every text is a value, and
-/// only an exact option name there is refused, since it most likely means the
-/// value was left out. A value may also be given as `--option=value`.
-fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, String> {
-    let mut values = std::collections::BTreeMap::new();
-    let mut record = true;
-    while let Some(arg) = raw.next() {
-        match arg.as_str() {
-            "--help" | "-h" => return Ok(Request::Help),
-            "--version" | "-V" => return Ok(Request::Version),
-            "--no-record" => {
-                if !record {
-                    return Err(format!("{arg} is given twice"));
-                }
-                record = false;
-                continue;
-            }
-            _ => {}
+fn main() -> ExitCode {
+    let request = match cli::parse(std::env::args().skip(1)) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("mono-watch: {}\n{}", error.reason, error.usage);
+            return ExitCode::from(64);
         }
-        let Some(option) = arg.strip_prefix("--") else {
-            return Err(format!("unexpected argument {arg}"));
-        };
-        let (name, inline) = match option.split_once('=') {
-            Some((name, value)) => (name, Some(value.to_owned())),
-            None => (option, None),
-        };
-        if !VALUED.contains(&name) {
-            return Err(format!("unknown option --{name}"));
+    };
+    let result = match request {
+        Request::Help(text) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
         }
-        let flag = format!("--{name}");
-        let value = match inline {
-            Some(value) => value,
-            None => {
-                let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
-                if is_option_name(&value) {
-                    return Err(format!("{flag} needs a value, not {value}"));
-                }
-                value
-            }
-        };
-        if values.insert(name.to_owned(), value).is_some() {
-            return Err(format!("{flag} is given twice"));
+        Request::Version => {
+            println!("mono-watch {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Request::Show(show) => run_show(&show),
+        Request::Diff(diff) => run_diff(&diff),
+        Request::Track(track) => run_track(&track),
+    };
+    match result {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err((what, reason)) => {
+            eprintln!("mono-watch: {what}: {reason}");
+            ExitCode::from(2)
         }
     }
-    parse_args(values, record).map(|args| Request::Run(Box::new(args)))
 }
 
-fn parse_args(
-    mut values: std::collections::BTreeMap<String, String>,
-    record: bool,
-) -> Result<Args, String> {
-    let mut take = |key: &str| values.remove(key);
-    let required =
-        |value: Option<String>, key: &str| value.ok_or_else(|| format!("--{key} is required"));
-    let number = |value: Option<String>, default: usize| {
-        value.map_or(Ok(default), |v| {
-            v.parse().map_err(|_| format!("not a number: {v}"))
-        })
-    };
-    let args = Args {
-        binary: required(take("binary"), "binary")?.into(),
-        name: required(take("name"), "name")?,
-        triple: required(take("triple"), "triple")?,
-        rustc: required(take("rustc"), "rustc")?,
-        build_conditions: required(take("build-conditions"), "build-conditions")?,
-        head: required(take("head"), "head")?,
-        cache_dir: required(take("cache-dir"), "cache-dir")?.into(),
-        base: take("base"),
-        record,
-        top: number(take("top"), 20)?,
-        top_increase: number(take("top-increase"), 5)?,
-        own_crates: take("own-crates")
-            .map(|list| {
-                list.split(',')
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        json_out: take("json-out").map(PathBuf::from),
-    };
-    if let Some(unknown) = values.keys().next() {
-        return Err(format!("unknown option --{unknown}"));
-    }
-    Ok(args)
+/// What an error is about (the file, or the name of a tracked executable)
+/// and the one-line reason.
+type Failure = (String, String);
+
+fn render_options(display: &Display) -> RenderOptions {
+    let mut options = RenderOptions::default();
+    options.top = display.top;
+    options.top_increase = display.top_increase;
+    options.own_crates.clone_from(&display.own_crates);
+    options
 }
 
-fn run(args: &Args) -> Result<String, Error> {
-    let conditions = Conditions::new(
-        &args.name,
-        &args.triple,
-        &args.rustc,
-        &args.build_conditions,
+fn read_options(pdb: Option<&Path>) -> ReadOptions {
+    let mut options = ReadOptions::default();
+    options.pdb = pdb.map(Path::to_owned);
+    options
+}
+
+/// An executable as a record without conditions, named by its file name.
+fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
+    let analysis = analyze_file(path, &read_options(pdb)).map_err(|e| failure(path, &e))?;
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
     );
-    let analysis = analyze_file(&args.binary, &ReadOptions::default())?;
-    let head = Record::new(conditions, &args.head, analysis);
-    let cache = Cache::new(&args.cache_dir);
+    Ok(Record::new(
+        Conditions::new(name, "", "", ""),
+        path.display().to_string(),
+        analysis,
+    ))
+}
+
+fn failure(path: &Path, error: &Error) -> Failure {
+    (path.display().to_string(), error.report())
+}
+
+/// A record JSON (its first byte that is not white space is `{`) or an
+/// executable.
+fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
+    let io = |error: std::io::Error| {
+        (
+            path.display().to_string(),
+            format!("cannot read {}: {error}", path.display()),
+        )
+    };
+    let mut head = [0u8; 64];
+    let mut file = std::fs::File::open(path).map_err(io)?;
+    let length = file.read(&mut head).map_err(io)?;
+    let is_json = head[..length]
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|&b| b == b'{');
+    if !is_json {
+        return executable(path, pdb);
+    }
+    let text = std::fs::read_to_string(path).map_err(io)?;
+    Record::from_json_str(&text).map_err(|e| failure(path, &e))
+}
+
+fn run_show(show: &Show) -> Result<String, Failure> {
+    let head = executable(&show.file, show.pdb.as_deref())?;
+    Ok(render_text(
+        &head,
+        Base::NotGiven,
+        &render_options(&show.display),
+    ))
+}
+
+fn run_diff(diff: &Diff) -> Result<String, Failure> {
+    let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
+    let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
+    let comparison = compare(&old.analysis, &new.analysis);
+    let base = Base::Found {
+        commit: &old.commit,
+        comparison: &comparison,
+    };
+    Ok(render_text(&new, base, &render_options(&diff.display)))
+}
+
+fn run_track(track: &Track) -> Result<String, Failure> {
+    let conditions = Conditions::new(
+        &track.name,
+        &track.triple,
+        &track.rustc,
+        &track.build_conditions,
+    );
+    let analysis = analyze_file(&track.file, &read_options(track.pdb.as_deref()))
+        .map_err(|e| (track.name.clone(), e.report()))?;
+    let head = Record::new(conditions, &track.commit, analysis);
+    let cache = Cache::new(&track.cache_dir);
     // Writing is a side effect of the report; a failure is noted in it.
     let mut notes = Vec::new();
-    if args.record
+    if track.record
         && let Err(reason) = cache.store(&head)
     {
         notes.push(format!("  note: record not saved: {}\n", reason.report()));
     }
-    if let Some(path) = &args.json_out
+    if let Some(path) = &track.record_out
         && let Err(reason) = head.write_to(path)
     {
-        notes.push(format!("  note: JSON not written: {}\n", reason.report()));
+        notes.push(format!("  note: record not written: {}\n", reason.report()));
     }
-    let loaded = args
+    let loaded = track
         .base
         .as_deref()
         .map(|commit| (commit, cache.load(&head.conditions, commit)));
@@ -192,39 +170,7 @@ fn run(args: &Args) -> Result<String, Error> {
         }
         (Some((commit, _)), None) => Base::Missing { commit },
     };
-    let mut options = RenderOptions::default();
-    options.top = args.top;
-    options.top_increase = args.top_increase;
-    options.own_crates.clone_from(&args.own_crates);
-    let mut report = render_text(&head, base, &options);
+    let mut report = render_text(&head, base, &render_options(&track.display));
     report.extend(notes);
     Ok(report)
-}
-
-fn main() -> ExitCode {
-    let args = match parse(std::env::args().skip(1)) {
-        Ok(Request::Run(args)) => args,
-        Ok(Request::Help) => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Ok(Request::Version) => {
-            println!("mono-watch {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        Err(error) => {
-            eprintln!("mono-watch: {error}\n{USAGE}");
-            return ExitCode::from(64);
-        }
-    };
-    match run(&args) {
-        Ok(report) => {
-            print!("{report}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("mono-watch: {}: {}", args.name, error.report());
-            ExitCode::from(2)
-        }
-    }
 }

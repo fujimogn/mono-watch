@@ -86,11 +86,20 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         Base::NotGiven => "base: none".to_owned(),
     };
     let c = &head.conditions;
-    let _ = writeln!(
-        out,
-        "mono-watch: {} ({}, rustc {})\n  {base_text}",
-        c.name, c.triple, c.rustc
-    );
+    let _ = write!(out, "mono-watch: {}", c.name);
+    match (c.triple.is_empty(), c.rustc.is_empty()) {
+        (false, false) => {
+            let _ = write!(out, " ({}, rustc {})", c.triple, c.rustc);
+        }
+        (false, true) => {
+            let _ = write!(out, " ({})", c.triple);
+        }
+        (true, false) => {
+            let _ = write!(out, " (rustc {})", c.rustc);
+        }
+        (true, true) => {}
+    }
+    let _ = writeln!(out, "\n  {base_text}");
     let delta = comparison.map_or(String::new(), |c| {
         format!(
             " ({} B, {})",
@@ -183,8 +192,13 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     out
 }
 
-fn short(sha: &str) -> &str {
-    sha.get(..9).unwrap_or(sha)
+/// The first 9 digits of a commit hash; any other label stays whole.
+fn short(commit: &str) -> &str {
+    if commit.len() > 9 && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &commit[..9]
+    } else {
+        commit
+    }
 }
 
 fn bytes(value: u64) -> String {
