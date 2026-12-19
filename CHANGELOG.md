@@ -1,0 +1,97 @@
+# Changelog
+
+All notable changes to mono-watch are written here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
+follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor
+version may break the command line and the library).
+
+## [Unreleased]
+
+The command line and the library API change without a deprecation period;
+see [Migrating from 0.1](#migrating-from-01). Records (schema 1) written by
+0.1 are read unchanged.
+
+### Added
+
+- Commands: `show <FILE>` for one executable, `diff <OLD> <NEW>` for two
+  executables or records, and `track <FILE>`, the 0.1 behavior (#1).
+  `help <command>` and `<command> --help` print the options of one command.
+- `--format json` prints a report as one JSON document (format
+  `mono-watch-report`, schema 1); its keys are listed in the reference (#3).
+- `--filter <REGEX>`, `--scope own,std,other` and `--std-crates` narrow the
+  lists; the totals still count everything, and the report says how it was
+  narrowed (#2).
+- `diff` across other build conditions says so (`conditions differ: ...`)
+  in the text and in `base.conditions_differ` (#4).
+- Linux aarch64 is read and tested on every change (#6).
+- A PowerShell example, and how to build unstripped or for the local CPU
+  (#8).
+- CI on Linux x86_64, Linux aarch64, macOS arm64, Windows x86_64 and the
+  MSRV (#9).
+
+### Changed
+
+- Exit statuses follow Cargo and clap: 1 when an input cannot be read or
+  analyzed, 2 on a usage error. A usage error prints one line and
+  `For more information, try '--help'.` instead of the whole usage.
+- The base of a report is on its own line: `base <commit>`, `base: none`,
+  `base: missing (<commit>)`, `base: unreadable (<commit>): <reason>` (#5).
+- The heading writes `rustc` once when given all of `rustc -V`.
+- The breakdown's `deps` is now `other`.
+- The library: errors are an opaque `Error` (`kind()`, `path()`, `report()`,
+  and the cause in `source()`) instead of `String`, `ErrorKind` and the option types are
+  `#[non_exhaustive]`, `analyze_file` takes `&ReadOptions`, and names in
+  `TextSection` and `Function` are borrowed from the file (#7, #10).
+- A record that is not valid JSON is reported as
+  `record is not valid JSON: <reason from serde_json>`.
+- On Windows, only procedure and public records of the PDB are parsed:
+  43% fewer instructions for one run, the same output (#11).
+
+### Fixed
+
+- AArch64 ELF mapping symbols (`$x`, `$d`) no longer end the function they
+  are in (#6).
+
+### Migrating from 0.1
+
+| 0.1 | 0.2 |
+| --- | --- |
+| `mono-watch --binary <path> ...` | `mono-watch track <path> ...` |
+| `--head <commit>` | `--commit <commit>` |
+| `--json-out <path>` | `--record-out <path>` |
+| exit status 2 when an input cannot be analyzed, 64 on a usage error | 1 and 2 |
+| `deps` in the breakdown | `other` |
+| errors as `String` | `mono_watch::Error`; `report()` gives the one line |
+| `analyze_file(path)` | `analyze_file(path, &ReadOptions)` |
+| `render`, `Baseline` | `render_text` or `render_json`, `Base` |
+| `build_key`, `cache_path`, `write_atomic` | `Conditions::build_key`, `Cache::path`, `Cache::store` |
+| `group_key`, `crate_of` | no longer public; `Group::key` and `Group::crate_name` |
+
+The `rustc` value is part of a record's path. Pass the same `--rustc` value
+as with 0.1 and the series goes on; switch from the version alone to all of
+`rustc -V` and the first run finds no base record (`base: missing`).
+
+## [0.1.1] - 2026-12-19
+
+### Added
+
+- Windows (`x86_64-pc-windows-msvc`): function names and lengths from the
+  PDB beside the executable.
+- `--help`, `--version`, `--option=value`, and `SECURITY.md`.
+
+### Changed
+
+- About 29% fewer instructions for one run, with the same output.
+- MSRV 1.89.
+
+## [0.1.0] - 2026-12-19
+
+### Added
+
+- First public version: ELF (x86_64) and Mach-O (arm64), groups of generic
+  copies, a breakdown of the text section, one JSON record per commit and a
+  comparison with the merge-base.
+
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/fujimogn/mono-watch/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/fujimogn/mono-watch/releases/tag/v0.1.0
