@@ -22,3 +22,5 @@ version = "0.40"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[workspace]
