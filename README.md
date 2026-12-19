@@ -64,10 +64,10 @@ byte for byte ([measured](docs/release/v0-1-1.md#performance)).
 [`tests/fixtures/example.rs`](tests/fixtures/example.rs) calls one generic
 function, `describe`, with five element types and sorts two kinds of slice.
 Built with `rustc -O -C codegen-units=1 --crate-name app` (Rust 1.100.1, arm64
-macOS) and run with `--own-crates app --top 11`:
+macOS) and recorded with `track --rustc "$(rustc -V)" --own-crates app --top 11`:
 
 ```
-mono-watch: example (aarch64-apple-darwin, rustc 1.100.1)
+mono-watch: example (aarch64-apple-darwin, rustc 1.100.1 (20ddd0171 2026-11-25))
   base: none
   __text 249,768 B  file 532,152 B  in functions 100.0%
   breakdown: own 3,080 B  other 71,516 B  std 175,172 B  unattributed 0 B
