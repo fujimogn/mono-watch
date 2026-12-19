@@ -136,7 +136,7 @@ fn this_test_binary_reads_and_groups_as_before() {
     let differing: Vec<&str> = before
         .functions
         .iter()
-        .map(|f| f.name.as_str())
+        .map(|f| f.name.as_ref())
         .filter(|name| crate::group::group_key(name) != group_key(name))
         .collect();
     assert!(differing.is_empty(), "keys differ for {differing:?}");
