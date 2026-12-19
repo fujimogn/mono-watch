@@ -44,7 +44,7 @@ a new series instead of showing a false change.
 
 ## Read Linux, macOS and Windows executables with no extra tool
 
-mono-watch reads ELF (x86_64 Linux) and Mach-O (arm64 macOS) symbol tables,
+mono-watch reads ELF (x86_64 and aarch64 Linux) and Mach-O (arm64 macOS) symbol tables,
 and the PDB beside a Windows executable, directly. No external tool and no
 nightly compiler is needed. Windows needs line tables in the release
 profile; see [Windows](docs/reference.md#windows).

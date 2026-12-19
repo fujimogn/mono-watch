@@ -1,4 +1,4 @@
-//! Writes minimal relocatable ELF (x86_64) and Mach-O (arm64) files for the
+//! Writes minimal relocatable ELF (x86_64, aarch64) and Mach-O (arm64) files for the
 //! reader tests, so the tests need no object writer dependency.
 
 /// An ELF section header: name offset, type, flags, file offset, size, link,
@@ -12,6 +12,12 @@ pub type Sym = (&'static [u8], u64, u64, bool, bool);
 const DATA_LEN: usize = 64;
 
 pub fn elf(text_len: usize, symbols: &[Sym]) -> Vec<u8> {
+    elf_for(62, text_len, symbols)
+}
+
+/// An ELF file for the machine `machine` (`e_machine`: 62 x86_64, 183
+/// aarch64).
+pub fn elf_for(machine: u16, text_len: usize, symbols: &[Sym]) -> Vec<u8> {
     let mut strtab = vec![0u8];
     let mut symtab = vec![0u8; 24];
     for &(name, value, size, function, in_text) in symbols {
@@ -19,7 +25,16 @@ pub fn elf(text_len: usize, symbols: &[Sym]) -> Vec<u8> {
         strtab.extend(name);
         strtab.push(0);
         symtab.extend(name_offset.to_le_bytes());
-        symtab.push(if function { 2 } else { 1 }); // STB_LOCAL, STT_FUNC or STT_OBJECT
+        // STB_LOCAL and STT_FUNC or STT_OBJECT; an ELF mapping symbol
+        // (`$x`, `$d`, ...) is STT_NOTYPE, as the assembler writes it.
+        let kind = if name.starts_with(b"$") {
+            0
+        } else if function {
+            2
+        } else {
+            1
+        };
+        symtab.push(kind);
         symtab.push(0);
         symtab.extend(u16::from(if in_text { 1u8 } else { 2 }).to_le_bytes());
         symtab.extend(value.to_le_bytes());
@@ -37,7 +52,7 @@ pub fn elf(text_len: usize, symbols: &[Sym]) -> Vec<u8> {
     out.extend([0x7f, b'E', b'L', b'F', 2, 1, 1, 0]);
     out.extend([0; 8]);
     out.extend(1u16.to_le_bytes()); // ET_REL
-    out.extend(62u16.to_le_bytes()); // EM_X86_64
+    out.extend(machine.to_le_bytes());
     out.extend(1u32.to_le_bytes());
     out.extend(0u64.to_le_bytes()); // entry
     out.extend(0u64.to_le_bytes()); // phoff

@@ -1,4 +1,4 @@
-use super::fixture::{Sym, elf, macho};
+use super::fixture::{Sym, elf, elf_for, macho};
 use super::{analyze, text_section};
 
 const V0_U8: &str = "_RINvCsVq7X8N0gnP_1m3gfnhEB2_";
@@ -297,4 +297,51 @@ fn a_pdb_given_for_an_executable_that_is_not_pe_is_refused() {
         .expect_err("missing");
     assert_eq!(missing.kind(), crate::ErrorKind::Io, "{missing:?}");
     std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
+/// AArch64 (and 32-bit Arm) ELF files mark code and data inside a function
+/// with mapping symbols: `$x` where code starts, `$d` at a literal pool,
+/// also as `$x.<n>`. They are not functions and do not end the function
+/// they are in; the same file on x86_64 gives the same sizes.
+#[test]
+fn elf_mapping_symbols_are_neither_functions_nor_boundaries() {
+    let symbols: &[Sym] = &[
+        (b"$x", 0, 0, false, true),
+        (V0_U8.as_bytes(), 0, 64, true, true),
+        (b"$d", 40, 0, false, true),
+        (b"$x.1", 48, 0, false, true),
+        (V0_U32.as_bytes(), 64, 64, true, true),
+        (b"$d.2", 100, 0, false, true),
+        (V0_MAIN.as_bytes(), 128, 100, true, true),
+    ];
+    let expected = [
+        (V0_U8.to_owned(), 64),
+        (V0_U32.to_owned(), 64),
+        (V0_MAIN.to_owned(), 100),
+    ];
+    for machine in [183, 62] {
+        let data = elf_for(machine, 256, symbols);
+        assert_eq!(sizes(&data), expected, "e_machine {machine}");
+        let analysis = analyze(&data).expect("analyze");
+        let generic = analysis
+            .groups
+            .iter()
+            .find(|g| g.key == "m::gfn")
+            .expect("gfn");
+        assert_eq!(
+            (generic.copies, generic.bytes),
+            (2, 128),
+            "e_machine {machine}"
+        );
+        assert_eq!(analysis.counted_bytes, 228);
+    }
+    // A name that only starts with `$` is not a mapping symbol.
+    let symbols: &[Sym] = &[
+        (V0_MAIN.as_bytes(), 0, 64, true, true),
+        (b"$xyz", 32, 0, false, true),
+    ];
+    assert_eq!(
+        sizes(&elf_for(183, 64, symbols)),
+        [(V0_MAIN.to_owned(), 32)]
+    );
 }

@@ -162,6 +162,9 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'static>, String> 
         let Ok(name) = symbol.name_bytes() else {
             continue;
         };
+        if format == BinaryFormat::Elf && crate::read::is_mapping_symbol(name) {
+            continue;
+        }
         let name = String::from_utf8_lossy(name);
         let address = symbol.address();
         if address < start || address >= end {
