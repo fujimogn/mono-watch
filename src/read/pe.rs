@@ -46,14 +46,17 @@ pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, Error> {
     Ok(information.guid.to_bytes_le() == codeview.guid())
 }
 
-/// The CodeView record kinds `pdb2` parses as a procedure (cvinfo.h):
-/// `S_LPROC32`, `S_GPROC32`, their `_ST`, `_ID` and `_DPC` forms. `pdb2`
-/// does not export its constants, so they are written out here, as its
-/// parser (`SymbolData::parse`) lists them.
+/// The CodeView record kinds (cvinfo.h) that `pdb2` 0.11 parses as
+/// `SymbolData::Procedure`: `S_LPROC32`, `S_GPROC32`, their `_ST`, `_ID` and
+/// `_DPC` forms, as the `match` in its `TryFromCtx for SymbolData` lists
+/// them. `pdb2` does not export its constants; a test on Windows checks
+/// every record of a real PDB against this table, so a kind added by a
+/// later `pdb2` is caught instead of silently skipped.
 const PROCEDURE_KINDS: [u16; 8] = [
     0x110f, 0x1110, 0x100a, 0x100b, 0x1146, 0x1147, 0x1155, 0x1156,
 ];
-/// `S_PUB32` and `S_PUB32_ST`, which `pdb2` parses as a public symbol.
+/// `S_PUB32` and `S_PUB32_ST`, which `pdb2` 0.11 parses as
+/// `SymbolData::Public`.
 const PUBLIC_KINDS: [u16; 2] = [0x110e, 0x1009];
 
 fn pdb_error(error: pdb2::Error) -> Error {
@@ -208,6 +211,79 @@ fn turbofish(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{missing_debug_information, turbofish};
+
+    /// Every record of a real PDB that `pdb2` parses as a procedure or a
+    /// public symbol has a kind in the tables, so checking the kind first
+    /// skips none of them.
+    #[cfg(windows)]
+    #[test]
+    fn the_kind_tables_cover_every_procedure_and_public_record() {
+        use pdb2::FallibleIterator as _;
+        let dir = std::env::temp_dir().join(format!("mono-watch-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("app.rs");
+        std::fs::write(
+            &source,
+            "#[inline(never)] fn w<T: Into<u64>>(x: T) -> u64 { x.into() }\nfn main() { println!(\"{}\", w(1u8) + w(2u32)); }\n",
+        )
+        .expect("write");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
+        let status = std::process::Command::new(rustc)
+            .args([
+                "-O",
+                "-C",
+                "debuginfo=line-tables-only",
+                "--crate-name",
+                "app",
+                "-o",
+            ])
+            .arg(dir.join("app.exe"))
+            .arg(&source)
+            .env_remove("RUSTFLAGS")
+            .status()
+            .expect("rustc");
+        assert!(status.success());
+        let file = std::fs::File::open(dir.join("app.pdb")).expect("pdb");
+        let mut pdb = pdb2::PDB::open(file).expect("open");
+        let (mut procedures, mut publics) = (0, 0);
+        let mut check = |symbol: pdb2::Symbol<'_>| match symbol.parse() {
+            Ok(pdb2::SymbolData::Procedure(_)) => {
+                assert!(
+                    super::PROCEDURE_KINDS.contains(&symbol.raw_kind()),
+                    "{:#x}",
+                    symbol.raw_kind()
+                );
+                procedures += 1;
+            }
+            Ok(pdb2::SymbolData::Public(_)) => {
+                assert!(
+                    super::PUBLIC_KINDS.contains(&symbol.raw_kind()),
+                    "{:#x}",
+                    symbol.raw_kind()
+                );
+                publics += 1;
+            }
+            _ => {}
+        };
+        let globals = pdb.global_symbols().expect("globals");
+        let mut iter = globals.iter();
+        while let Some(symbol) = iter.next().expect("next") {
+            check(symbol);
+        }
+        let information = pdb.debug_information().expect("dbi");
+        let mut modules = information.modules().expect("modules");
+        while let Some(module) = modules.next().expect("module") {
+            let Some(info) = pdb.module_info(&module).expect("info") else {
+                continue;
+            };
+            let mut symbols = info.symbols().expect("symbols");
+            while let Some(symbol) = symbols.next().expect("next") {
+                check(symbol);
+            }
+        }
+        assert!(procedures > 0 && publics > 0, "{procedures} {publics}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_pdb_without_procedures_for_the_own_code_is_refused() {
