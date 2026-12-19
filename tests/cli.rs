@@ -126,3 +126,13 @@ fn an_input_that_cannot_be_read_exits_1_with_one_line() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn scope_own_without_own_crates_notes_why_nothing_is_listed() {
+    let output = run(&["show", env!("CARGO_BIN_EXE_mono-watch"), "--scope", "own"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("mono-watch: note: --scope own lists nothing without --own-crates\n"),
+        "{stderr}"
+    );
+}

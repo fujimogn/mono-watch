@@ -354,7 +354,8 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             let _ = write!(how, " --scope {}", options.scope.names().join(","));
         }
         if let Some(pattern) = options.filter() {
-            let _ = write!(how, " --filter '{pattern}'");
+            // Quoted for a POSIX shell, so the line can be pasted back.
+            let _ = write!(how, " --filter '{}'", pattern.replace('\'', "'\\''"));
         }
         let _ = writeln!(
             out,
