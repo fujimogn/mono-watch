@@ -128,6 +128,12 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         Some(commit) => out.known("commit", commit),
         None => out.null("commit"),
     }
+    match base {
+        Base::Found {
+            path: Some(path), ..
+        } => out.text("path", &path.display().to_string()),
+        _ => out.null("path"),
+    }
     match &reason {
         Some(reason) => out.text("reason", reason),
         None => out.null("reason"),

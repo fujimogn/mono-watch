@@ -36,6 +36,7 @@ fn report_shows_increases_unattributed_and_copies() {
         &head,
         Base::Found {
             commit: "feedfacecafe",
+            path: None,
             comparison: &comparison,
             conditions: Some(&head.conditions),
         },
@@ -141,6 +142,7 @@ fn zero_rows_means_every_row() {
     let comparison = compare(&base.analysis, &head.analysis);
     let found = Base::Found {
         commit: "feedfacecafe",
+        path: None,
         comparison: &comparison,
         conditions: Some(&head.conditions),
     };
@@ -185,6 +187,7 @@ fn the_report_never_calls_the_base_the_merge_base() {
         },
         Base::Found {
             commit: "feedfacecafe",
+            path: None,
             comparison: &comparison,
             conditions: Some(&head.conditions),
         },
@@ -211,6 +214,7 @@ fn json_tells_no_change_from_not_comparable() {
         &head,
         Base::Found {
             commit: "feedfacecafe",
+            path: None,
             comparison: &same,
             conditions: Some(&head.conditions),
         },
@@ -265,6 +269,7 @@ fn json_lists_every_change_and_group_and_they_add_up() {
         &head,
         Base::Found {
             commit: "feedfacecafe",
+            path: None,
             comparison: &comparison,
             conditions: Some(&head.conditions),
         },
@@ -355,6 +360,7 @@ fn json_keys_match_the_reference_table() {
         &head,
         Base::Found {
             commit: "feedfacecafe",
+            path: None,
             comparison: &comparison,
             conditions: Some(&head.conditions),
         },
@@ -405,6 +411,7 @@ fn found_with<'a>(
     let _ = head;
     Base::Found {
         commit: "feedfacecafe",
+        path: None,
         comparison,
         conditions,
     }
@@ -531,6 +538,7 @@ fn scope_and_filter_narrow_the_rows_and_not_the_totals() {
     let comparison = compare(&base.analysis, &head.analysis);
     let found = Base::Found {
         commit: "feedfacecafe",
+        path: None,
         comparison: &comparison,
         conditions: Some(&head.conditions),
     };
@@ -640,4 +648,47 @@ fn the_filter_matches_names_that_are_not_ascii() {
     assert_eq!(listed("名前$"), ["app::名前"]);
     assert_eq!(listed("^app::..$"), ["app::名前"]);
     assert_eq!(listed(r"^app::\w+$"), ["app::name"]);
+}
+
+/// `--rustc "$(rustc -V)"` passes `rustc 1.100.1 (...)`; the heading does
+/// not write `rustc` twice, and a bare version still gets the word.
+#[test]
+fn the_heading_names_rustc_once() {
+    let mut head = record("c", 1_000, &[("a::f", 2, 600)]);
+    head.conditions.rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)".to_owned();
+    let text = render_text(&head, Base::NotGiven, &RenderOptions::default());
+    assert!(
+        text.starts_with(
+            "mono-watch: app (aarch64-apple-darwin, rustc 1.100.1 (20ddd0171 2026-11-25))\n"
+        ),
+        "{text}"
+    );
+    head.conditions.rustc = "1.100.1".to_owned();
+    let text = render_text(&head, Base::NotGiven, &RenderOptions::default());
+    assert!(
+        text.starts_with("mono-watch: app (aarch64-apple-darwin, rustc 1.100.1)\n"),
+        "{text}"
+    );
+}
+
+/// A diff from an executable has no base commit: the text names the path,
+/// the JSON has `commit` null and the path in `path`.
+#[test]
+fn an_executable_base_is_named_by_its_path() {
+    let head = record("c", 1_000, &[("a::f", 2, 600)]);
+    let comparison = compare(&head.analysis, &head.analysis);
+    let path = std::path::Path::new("old/app");
+    let base = Base::Found {
+        commit: "",
+        path: Some(path),
+        comparison: &comparison,
+        conditions: None,
+    };
+    let text = render_text(&head, base, &RenderOptions::default());
+    assert!(text.contains("\n  base old/app\n"), "{text}");
+    let value = json(&head, base, &RenderOptions::default());
+    assert!(value["base"]["commit"].is_null(), "{value}");
+    assert_eq!(value["base"]["path"], "old/app");
+    let value = json(&head, Base::NotGiven, &RenderOptions::default());
+    assert!(value["base"]["path"].is_null());
 }

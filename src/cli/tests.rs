@@ -220,3 +220,15 @@ fn scope_std_crates_and_filter_are_read_and_checked() {
     );
     assert!(refused(&["show", "a", "--filter", "("]).starts_with("invalid --filter (: "));
 }
+
+#[test]
+fn a_short_option_may_carry_its_value() {
+    let Ok(Request::Show(show)) = parse(args(&["show", "a", "-n5"])) else {
+        panic!("show");
+    };
+    assert_eq!(show.display.options.top, 5);
+    assert!(matches!(
+        parse(args(&["help", "diff"])),
+        Ok(Request::Help(super::DIFF_USAGE))
+    ));
+}

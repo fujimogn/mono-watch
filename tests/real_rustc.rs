@@ -145,7 +145,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
 }
 
 #[test]
-fn a_stripped_executable_exits_2_with_one_line() {
+fn a_stripped_executable_exits_1_with_one_line() {
     let dir = scratch("stripped");
     let binary = build(&dir, "app", PROGRAM);
     // Windows keeps the function symbols in the PDB, so losing it is the

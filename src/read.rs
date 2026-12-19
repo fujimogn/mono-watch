@@ -245,7 +245,8 @@ fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
 
 /// Lists the counted functions of the text section.
 ///
-/// ELF uses each `STT_FUNC` size (PE, read by [`analyze_pe`], the PDB procedure length), cut at the next symbol and the section end. Mach-O has no sizes, so a function runs to
+/// ELF uses each `STT_FUNC` size (PE, read by [`analyze_pe`], the PDB procedure length), cut at the next symbol and the section end;
+/// ELF mapping symbols (`$x`, `$d`) are skipped. Mach-O has no sizes, so a function runs to
 /// the next symbol of the same section; symbols that are not functions
 /// (`ltmp*`, `Ltmp*`, `GCC_except_table*`, `l_*`, `L_*`) still end the previous one but
 /// are not counted. Aliases at one address are counted once.
@@ -290,6 +291,9 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
         let Ok(bytes) = symbol.name_bytes() else {
             continue;
         };
+        if format == BinaryFormat::Elf && is_mapping_symbol(bytes) {
+            continue;
+        }
         let address = symbol.address();
         if address < start || address >= end {
             continue;
@@ -368,6 +372,16 @@ fn counted_functions<'a>(
         size_source,
         functions,
     })
+}
+
+/// An ELF mapping symbol of Arm and AArch64 (`$a`, `$t`, `$d`, `$x`, also
+/// with `.<anything>` after it): it marks where code or data starts inside
+/// a function, so it is neither a function nor where one ends.
+pub(crate) fn is_mapping_symbol(name: &[u8]) -> bool {
+    matches!(
+        name,
+        [b'$', b'a' | b't' | b'd' | b'x'] | [b'$', b'a' | b't' | b'd' | b'x', b'.', ..]
+    )
 }
 
 fn is_label(name: &str) -> bool {
