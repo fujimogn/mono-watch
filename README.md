@@ -2,8 +2,6 @@
 
 # mono-watch
 
-<hr>
-
 [![Latest release](https://img.shields.io/github/v/release/fujimogn/mono-watch?logo=github&color=brightgreen)](https://github.com/fujimogn/mono-watch/releases/latest)
 [![MSRV 1.89](https://img.shields.io/badge/MSRV-1.89-orange?logo=rust)](Cargo.toml)
 [![Platform: Linux, macOS and Windows](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-blue)](docs/reference.md#windows)
