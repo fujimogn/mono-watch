@@ -68,6 +68,10 @@ fn known(record: &Record) -> bool {
 
 /// The report in the asked format.
 fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
+    let scope = &display.options.scope;
+    if scope.own && !scope.std && !scope.other && display.options.own_crates.is_empty() {
+        eprintln!("mono-watch: note: --scope own lists nothing without --own-crates");
+    }
     match display.format {
         Format::Text => render_text(head, base, &display.options),
         Format::Json => render_json(head, base, &display.options),
