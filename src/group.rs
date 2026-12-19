@@ -1,6 +1,5 @@
 //! Turns a raw symbol into the key that groups monomorphized copies.
 
-use std::borrow::Cow;
 use std::fmt::Write as _;
 
 mod v0;
@@ -147,30 +146,40 @@ fn normalize_braces(name: &str, out: &mut String) {
         out.push_str(name);
         return;
     }
-    let name = if name.contains("{{") {
-        Cow::Owned(name.replace("{{", "{"))
-    } else {
-        Cow::Borrowed(name)
-    };
-    let name = if name.contains("}}") {
-        Cow::Owned(name.replace("}}", "}"))
-    } else {
-        name
-    };
-    let mut rest = &*name;
-    while let Some(hash) = rest.find('#') {
-        let digits = rest[hash + 1..]
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len() - hash - 1);
-        let after = hash + 1 + digits;
-        if digits > 0 && rest[after..].starts_with('}') {
-            out.push_str(&rest[..hash]);
-        } else {
-            out.push_str(&rest[..after]);
+    // One pass over the bytes, the same result as replacing `{{` with `{`,
+    // then `}}` with `}`, then dropping `#<digits>` before a `}`: a run of
+    // n braces becomes (n + 1) / 2 of them, and `#` and its digits are
+    // dropped when a `}` follows them. Only ASCII bytes are cut at, so
+    // every slice is on a character boundary.
+    let bytes = name.as_bytes();
+    let (mut at, mut start) = (0, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            brace @ (b'{' | b'}') => {
+                out.push_str(&name[start..at]);
+                let run = bytes[at..].iter().take_while(|&&b| b == brace).count();
+                for _ in 0..run.div_ceil(2) {
+                    out.push(char::from(brace));
+                }
+                at += run;
+                start = at;
+            }
+            b'#' => {
+                let digits = bytes[at + 1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+                let after = at + 1 + digits;
+                if digits > 0 && bytes.get(after) == Some(&b'}') {
+                    out.push_str(&name[start..at]);
+                    start = after;
+                }
+                at = after;
+            }
+            _ => at += 1,
         }
-        rest = &rest[after..];
     }
-    out.push_str(rest);
+    out.push_str(&name[start..]);
 }
 
 /// An open `<` that is not a type argument list: where it sits in the output
