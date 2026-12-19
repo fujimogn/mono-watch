@@ -96,7 +96,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
     );
     let common = |binary: &Path, commit: &str, conditions: &str, base: Option<&str>| {
         let mut args = vec![
-            "--binary".to_owned(),
+            "track".to_owned(),
             binary.display().to_string(),
             "--name".to_owned(),
             "app".to_owned(),
@@ -106,7 +106,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
             "r".to_owned(),
             "--build-conditions".to_owned(),
             conditions.to_owned(),
-            "--head".to_owned(),
+            "--commit".to_owned(),
             commit.to_owned(),
             "--cache-dir".to_owned(),
             cache.display().to_string(),
@@ -160,7 +160,7 @@ fn a_stripped_executable_exits_2_with_one_line() {
         assert!(status.success());
     }
     let (ok, stdout, stderr) = tool(&[
-        "--binary",
+        "track",
         &binary.display().to_string(),
         "--name",
         "app",
@@ -170,7 +170,7 @@ fn a_stripped_executable_exits_2_with_one_line() {
         "r",
         "--build-conditions",
         "",
-        "--head",
+        "--commit",
         "h",
         "--cache-dir",
         &dir.join("cache").display().to_string(),
@@ -191,7 +191,7 @@ fn a_stripped_executable_exits_2_with_one_line() {
 fn report_with_an_unwritable_cache(dir: &Path, cache: &Path) {
     let binary = build(dir, "app", PROGRAM);
     let (ok, stdout, stderr) = tool(&[
-        "--binary",
+        "track",
         &binary.display().to_string(),
         "--name",
         "app",
@@ -201,7 +201,7 @@ fn report_with_an_unwritable_cache(dir: &Path, cache: &Path) {
         "r",
         "--build-conditions",
         "",
-        "--head",
+        "--commit",
         "h",
         "--cache-dir",
         &cache.display().to_string(),
@@ -252,7 +252,7 @@ fn the_readme_example_shows_every_copy() {
     .expect("fixture");
     let binary = build(&dir, "example", &source);
     let (ok, stdout, stderr) = tool(&[
-        "--binary",
+        "track",
         &binary.display().to_string(),
         "--name",
         "example",
@@ -262,7 +262,7 @@ fn the_readme_example_shows_every_copy() {
         "r",
         "--build-conditions",
         "",
-        "--head",
+        "--commit",
         "h",
         "--cache-dir",
         &dir.join("cache").display().to_string(),
@@ -293,7 +293,7 @@ fn a_windows_build_needs_line_tables_and_says_so_without_them() {
         let name = format!("app{}", level.replace('-', "_"));
         let binary = build_with(&dir, &name, PROGRAM, &["-C", &format!("debuginfo={level}")]);
         let (ok, stdout, stderr) = tool(&[
-            "--binary",
+            "track",
             &binary.display().to_string(),
             "--name",
             "app",
@@ -303,7 +303,7 @@ fn a_windows_build_needs_line_tables_and_says_so_without_them() {
             "r",
             "--build-conditions",
             "",
-            "--head",
+            "--commit",
             "h",
             "--cache-dir",
             &dir.join("cache").display().to_string(),
@@ -323,4 +323,94 @@ fn a_windows_build_needs_line_tables_and_says_so_without_them() {
             );
         }
     }
+}
+
+/// `show` needs nothing but the executable.
+#[test]
+fn show_needs_only_the_executable() {
+    let dir = scratch("show");
+    let binary = build(&dir, "app", PROGRAM);
+    let (ok, stdout, stderr) = tool(&["show", &binary.display().to_string(), "-n", "0"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("mono-watch: app"), "{stdout}");
+    assert!(stdout.contains("  base: none\n"), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.ends_with("app::widen") && l.contains("  2  ")),
+        "{stdout}"
+    );
+    // Nothing is written beside the executable.
+    let entries = std::fs::read_dir(&dir).expect("dir").count();
+    let (ok, _, _) = tool(&["show", &binary.display().to_string()]);
+    assert!(ok);
+    assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), entries);
+}
+
+/// `diff` takes two executables, two records, or one of each, and gives the
+/// same changes for all.
+#[test]
+fn diff_compares_executables_and_records_alike() {
+    let dir = scratch("diff");
+    let old = build(&dir, "old", PROGRAM);
+    let new = build(
+        &dir,
+        "new",
+        &PROGRAM.replace("+ widen(2u32)", "+ widen(2u32) + widen(3u16)"),
+    );
+    let record = |binary: &Path, commit: &str| {
+        let out = dir.join(format!("{commit}.json"));
+        let (ok, _, stderr) = tool(&[
+            "track",
+            &binary.display().to_string(),
+            "--name",
+            "app",
+            "--triple",
+            "t",
+            "--rustc",
+            "r",
+            "--build-conditions",
+            "",
+            "--commit",
+            commit,
+            "--cache-dir",
+            &dir.join("cache").display().to_string(),
+            "--no-record",
+            "--record-out",
+            &out.display().to_string(),
+        ]);
+        assert!(ok, "{stderr}");
+        out
+    };
+    let old_record = record(&old, "aaaaaaaaaaaa");
+    let new_record = record(&new, "bbbbbbbbbbbb");
+    let changes = |stdout: &str| {
+        stdout
+            .lines()
+            .skip_while(|l| !l.contains("increases"))
+            .take_while(|l| !l.contains("duplicated"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut seen = Vec::new();
+    for (a, b) in [
+        (&old, &new),
+        (&old_record, &new_record),
+        (&old_record, &new),
+    ] {
+        let (ok, stdout, stderr) =
+            tool(&["diff", &a.display().to_string(), &b.display().to_string()]);
+        assert!(ok, "{stderr}");
+        assert!(stdout.contains("app::widen  copies 2→3"), "{stdout}");
+        seen.push(changes(&stdout));
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[1], seen[2]);
+    let (ok, stdout, _) = tool(&[
+        "diff",
+        &old_record.display().to_string(),
+        &new_record.display().to_string(),
+    ]);
+    assert!(ok);
+    assert!(stdout.contains("  base aaaaaaaaa\n"), "{stdout}");
 }

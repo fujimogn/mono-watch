@@ -97,13 +97,25 @@ explains each line and the usual fixes.
    `cargo install --git https://github.com/fujimogn/mono-watch`
 2. Build your executable in release, unstripped and outside any parent Cargo
    workspace ([why](docs/reference.md#running-it)): `cargo build --release`
-3. Run it against the merge-base:
+3. Look at it:
 
    ```sh
-   mono-watch --binary target/release/app --name app \
+   mono-watch show target/release/app --own-crates app
+   ```
+
+4. Compare two builds, executables or records alike:
+
+   ```sh
+   mono-watch diff old/app target/release/app
+   ```
+
+5. Or record every commit and compare it with a base commit's record:
+
+   ```sh
+   mono-watch track target/release/app --name app \
      --triple "$(rustc -vV | sed -n 's/host: //p')" \
-     --rustc "$(rustc -V | cut -d' ' -f2)" --build-conditions "" \
-     --head "$(git rev-parse HEAD)" \
+     --rustc "$(rustc -V)" --build-conditions "" \
+     --commit "$(git rev-parse HEAD)" \
      --base "$(git merge-base HEAD origin/main)" \
      --cache-dir ~/.cache/mono-watch --own-crates app
    ```

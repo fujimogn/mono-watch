@@ -1,4 +1,5 @@
-//! The command line itself: help, version, and arguments that are refused.
+//! The command line itself: help, version, exit statuses, and arguments that
+//! are refused.
 
 use std::process::{Command, Output};
 
@@ -9,129 +10,112 @@ fn run(args: &[&str]) -> Output {
         .expect("run mono-watch")
 }
 
-const REQUIRED: [&str; 14] = [
-    "--binary",
-    "app",
-    "--name",
-    "app",
-    "--triple",
-    "t",
-    "--rustc",
-    "r",
-    "--build-conditions",
-    "",
-    "--head",
-    "h",
-    "--cache-dir",
-    "cache",
-];
-
 #[test]
 fn help_prints_the_usage_on_stdout_and_exits_0() {
-    for flag in ["--help", "-h"] {
-        let output = run(&[flag]);
-        assert_eq!(output.status.code(), Some(0), "{flag}");
+    for args in [&["--help"][..], &["-h"], &["help"]] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.starts_with("usage: mono-watch "), "{stdout}");
-        assert!(stdout.contains("--json-out"), "{stdout}");
-        assert!(output.stderr.is_empty(), "{flag}");
+        assert!(
+            stdout.starts_with("usage: mono-watch <command>"),
+            "{stdout}"
+        );
+        for command in ["show <FILE>", "diff <OLD> <NEW>", "track <FILE>"] {
+            assert!(stdout.contains(command), "{stdout}");
+        }
+        assert!(output.stderr.is_empty(), "{args:?}");
     }
+    let output = run(&["track", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.starts_with("usage: mono-watch track <FILE>"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("--record-out"), "{stdout}");
 }
 
 #[test]
 fn version_prints_the_name_and_version_and_exits_0() {
-    for flag in ["--version", "-V"] {
-        let output = run(&[flag]);
-        assert_eq!(output.status.code(), Some(0), "{flag}");
+    for args in [&["--version"][..], &["-V"], &["show", "-V"]] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
             format!("mono-watch {}\n", env!("CARGO_PKG_VERSION"))
         );
-        assert!(output.stderr.is_empty(), "{flag}");
+        assert!(output.stderr.is_empty(), "{args:?}");
     }
 }
 
-fn refused(args: &[&str], reason: &str) {
+/// A usage error is exit status 64, nothing on stdout, and the reason then
+/// the usage of the command on stderr.
+fn refused(args: &[&str], reason: &str, usage: &str) {
     let output = run(args);
     assert_eq!(output.status.code(), Some(64), "{args:?}");
     assert!(output.stdout.is_empty(), "{args:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.starts_with(&format!("mono-watch: {reason}\n")),
+        stderr.starts_with(&format!("mono-watch: {reason}\nusage: mono-watch {usage}")),
         "{args:?}: {stderr}"
     );
 }
 
 #[test]
-fn a_repeated_option_is_a_usage_error() {
-    let mut args = REQUIRED.to_vec();
-    args.extend(["--name", "other"]);
-    refused(&args, "--name is given twice");
-    let mut args = REQUIRED.to_vec();
-    args.extend(["--no-record", "--no-record"]);
-    refused(&args, "--no-record is given twice");
+fn usage_errors_exit_64_with_the_usage_of_the_command() {
+    refused(&[], "no command given", "<command>");
+    refused(
+        &["--binary", "app", "--name", "app"],
+        "expected a command (show, diff or track), not --binary; the 0.1 options moved to `mono-watch track <FILE>`",
+        "<command>",
+    );
+    refused(&["show"], "show takes <FILE> (0 given)", "show <FILE>");
+    refused(
+        &["diff", "a", "b", "--top"],
+        "--top needs a value",
+        "diff <OLD> <NEW>",
+    );
+    refused(&["track", "app"], "--name is required", "track <FILE>");
 }
 
 #[test]
-fn a_value_that_is_an_option_name_is_a_usage_error() {
-    // `--name --top 3` most likely lost the name; do not take `--top` as it.
-    for option in ["--top", "--no-record", "-h", "--version"] {
-        let mut args = REQUIRED.to_vec();
-        args[3] = option;
-        refused(&args, &format!("--name needs a value, not {option}"));
-    }
-}
-
-/// A value may start with `--` (`RUSTFLAGS` often do); only a known option
-/// name in the value position is refused.
-#[test]
-fn values_that_start_with_dashes_are_accepted() {
-    let dir = tempfile_dir();
-    let missing = dir.join("missing");
-    let missing = missing.to_str().unwrap();
-    let cache = dir.join("cache");
-    let cache = cache.to_str().unwrap();
-    for conditions in [
-        vec!["--build-conditions", "--cfg tokio_unstable"],
-        vec!["--build-conditions=--cfg tokio_unstable"],
-    ] {
-        let mut args = vec![
-            "--binary",
-            missing,
-            "--name",
-            "app",
-            "--triple",
-            "t",
-            "--rustc",
-            "r",
-            "--head",
-            "h",
-            "--cache-dir",
-            cache,
-        ];
-        args.extend(conditions.iter().copied());
-        let output = run(&args);
-        // Parsing passed: the run fails on the missing executable (exit 2).
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("cannot read"), "{stderr}");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_dash_h_in_the_value_position_is_a_value_not_help() {
-    let mut args = REQUIRED.to_vec();
-    args.extend(["--json-out=-h"]);
-    // `-h` here is the value of --json-out, so the run goes on (and fails on
-    // the missing executable), not printing the usage.
-    let output = run(&args);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-}
-
-fn tempfile_dir() -> std::path::PathBuf {
+fn an_input_that_cannot_be_read_exits_2_with_one_line() {
     let dir = std::env::temp_dir().join(format!("mono-watch-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    let missing = dir.join("missing");
+    let missing = missing.to_str().unwrap();
+    for (args, what) in [
+        (vec!["show", missing], missing.to_owned()),
+        (vec!["diff", missing, missing], missing.to_owned()),
+        (
+            vec![
+                "track",
+                missing,
+                "--name",
+                "app",
+                "--triple",
+                "t",
+                "--rustc",
+                "r",
+                "--build-conditions",
+                "--cfg tokio_unstable",
+                "--commit",
+                "h",
+                "--cache-dir",
+                dir.to_str().unwrap(),
+            ],
+            "app".to_owned(),
+        ),
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(
+            stderr.starts_with(&format!("mono-watch: {what}: cannot read {missing}: ")),
+            "{stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

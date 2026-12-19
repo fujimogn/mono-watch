@@ -63,31 +63,72 @@ keeps its settings in a file, the caller reads that file and passes the
 values; for example, a build tool can read its own configuration file and
 turn it into these options.
 
+### Commands
+
+| Command | Reads | Writes |
+| --- | --- | --- |
+| `mono-watch show <FILE>` | one executable | nothing |
+| `mono-watch diff <OLD> <NEW>` | two executables or record JSON files, in any mix | nothing |
+| `mono-watch track <FILE> ...` | one executable, and the base record from the cache | the record of the commit to the cache |
+
+`diff` reads a file as a record JSON when its first character that is not
+white space is `{`, and as an executable otherwise. A record is what `track`
+writes to the cache or to `--record-out`.
+
+### Options of every command
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
+| `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
+| `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
+| `--help`, `-h` | | print the usage of the command and exit 0 |
+| `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
+
+### `show` and `diff`
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--pdb <path>` (`show`) | see [Windows](#windows) | the PDB of a Windows executable |
+| `--pdb-old <path>`, `--pdb-new <path>` (`diff`) | see [Windows](#windows) | the PDB of OLD or NEW when it is a Windows executable |
+
+### `track`
+
 | Option | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `--binary <path>` | yes | | executable to read (unstripped) |
+| `<FILE>` | yes | | executable to read (unstripped) |
 | `--name <name>` | yes | | name used in the table and the record path |
 | `--triple <triple>` | yes | | target triple; records of different triples are kept apart |
 | `--rustc <version>` | yes | | `rustc` version; records of different toolchains are kept apart |
 | `--build-conditions <text>` | yes | | anything else that changes code generation (profile settings, `RUSTFLAGS`); may be empty; records of different conditions are kept apart |
-| `--head <commit>` | yes | | commit the executable was built from |
+| `--commit <commit>` | yes | | commit the executable was built from |
 | `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
 | `--base <commit>` | no | none | commit whose record to compare with (for a branch, the merge-base is a common choice); without it only absolute values are shown |
 | `--no-record` | no | records are saved | do not save a record (for a dirty tree) |
-| `--top <n>` | no | 20 | rows in the list of duplicated functions |
-| `--top-increase <n>` | no | 5 | rows in the list of increases |
-| `--own-crates <a,b>` | no | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
-| `--json-out <path>` | no | none | also write the record to this path |
-| `--help`, `-h` | no | | print the usage and exit 0 |
-| `--version`, `-V` | no | | print `mono-watch <version>` and exit 0 |
+| `--record-out <path>` | no | none | also write the record to this path |
+| `--pdb <path>` | no | see [Windows](#windows) | the PDB of a Windows executable |
 
 A value can follow its option (`--name app`) or be joined to it with `=`
 (`--name=app`); a value may start with `-`, as in
-`--build-conditions "--cfg tokio_unstable"`. An unknown option, a missing
+`--build-conditions "--cfg tokio_unstable"`. After `--` every argument is a
+file. An unknown command or option, a wrong number of files, a missing
 value, a missing required option, an option given twice, or an option name
 in the place of a value (`--name --top 3`, most likely a value left out) is a
 usage error (exit status 64). `--help` and `--version` count only where an
 option is expected.
+
+### From 0.1
+
+0.2 replaced the 0.1 command line; the 0.1 form is a usage error.
+
+| 0.1 | 0.2 |
+| --- | --- |
+| `mono-watch --binary <path> ...` | `mono-watch track <path> ...` |
+| `--head <commit>` | `--commit <commit>` |
+| `--json-out <path>` | `--record-out <path>` |
+
+Records written by 0.1 (schema 1) are read by 0.2 unchanged, at the same
+path in the cache.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
 `analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
