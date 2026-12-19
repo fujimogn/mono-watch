@@ -46,6 +46,16 @@ pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, Error> {
     Ok(information.guid.to_bytes_le() == codeview.guid())
 }
 
+/// The CodeView record kinds `pdb2` parses as a procedure (cvinfo.h):
+/// `S_LPROC32`, `S_GPROC32`, their `_ST`, `_ID` and `_DPC` forms. `pdb2`
+/// does not export its constants, so they are written out here, as its
+/// parser (`SymbolData::parse`) lists them.
+const PROCEDURE_KINDS: [u16; 8] = [
+    0x110f, 0x1110, 0x100a, 0x100b, 0x1146, 0x1147, 0x1155, 0x1156,
+];
+/// `S_PUB32` and `S_PUB32_ST`, which `pdb2` parses as a public symbol.
+const PUBLIC_KINDS: [u16; 2] = [0x110e, 0x1009];
+
 fn pdb_error(error: pdb2::Error) -> Error {
     Error::new(ErrorKind::Pdb, "cannot read the PDB").with_source(error)
 }
@@ -120,7 +130,10 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'stat
         };
         let mut symbols = info.symbols().map_err(pdb_error)?;
         while let Some(symbol) = symbols.next().map_err(pdb_error)? {
-            if let Ok(pdb2::SymbolData::Procedure(procedure)) = symbol.parse()
+            // Most records are inline sites; look at the kind before
+            // parsing so only procedures are.
+            if PROCEDURE_KINDS.contains(&symbol.raw_kind())
+                && let Ok(pdb2::SymbolData::Procedure(procedure)) = symbol.parse()
                 && let Some(rva) = procedure.offset.to_rva(&addresses)
                 && inside(u64::from(rva.0))
             {
@@ -139,7 +152,8 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'stat
     let globals = pdb.global_symbols().map_err(pdb_error)?;
     let mut iter = globals.iter();
     while let Some(symbol) = iter.next().map_err(pdb_error)? {
-        if let Ok(pdb2::SymbolData::Public(public)) = symbol.parse()
+        if PUBLIC_KINDS.contains(&symbol.raw_kind())
+            && let Ok(pdb2::SymbolData::Public(public)) = symbol.parse()
             && let Some(rva) = public.offset.to_rva(&addresses)
             && inside(u64::from(rva.0))
         {
