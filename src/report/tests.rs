@@ -501,6 +501,9 @@ fn std_crates_count_as_std() {
     assert_eq!((before.own, before.std, before.other), (300, 100, 200));
     let after = breakdown(&head.analysis, &own, &["rustc-demangle".to_owned()]);
     assert_eq!((after.own, after.std, after.other), (300, 300, 0));
+    // A crate given as both own and std counts as std.
+    let both = breakdown(&head.analysis, &["app".to_owned()], &["app".to_owned()]);
+    assert_eq!((both.own, both.std), (0, 400));
     let mut options = options(&own);
     options.std_crates = vec!["rustc_demangle".to_owned()];
     let value = json(&head, Base::NotGiven, &options);

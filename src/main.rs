@@ -31,6 +31,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let display = match &request {
+        Request::Show(show) => Some(&show.display),
+        Request::Diff(diff) => Some(&diff.display),
+        Request::Track(track) => Some(&track.display),
+        Request::Help(_) | Request::Version => None,
+    };
+    if let Some(display) = display {
+        note_empty_scope(display);
+    }
     let result = match request {
         Request::Help(text) => {
             println!("{text}");
@@ -66,12 +75,16 @@ fn known(record: &Record) -> bool {
     !(record.conditions.triple.is_empty() && record.conditions.rustc.is_empty())
 }
 
-/// The report in the asked format.
-fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
+/// `--scope own` alone lists nothing when no crate is named as own.
+fn note_empty_scope(display: &Display) {
     let scope = &display.options.scope;
     if scope.own && !scope.std && !scope.other && display.options.own_crates.is_empty() {
         eprintln!("mono-watch: note: --scope own lists nothing without --own-crates");
     }
+}
+
+/// The report in the asked format.
+fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
     match display.format {
         Format::Text => render_text(head, base, &display.options),
         Format::Json => render_json(head, base, &display.options),
