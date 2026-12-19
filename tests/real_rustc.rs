@@ -77,6 +77,19 @@ fn a_generic_function_used_with_two_types_has_two_copies() {
         .find(|g| g.key.ends_with("::widen"))
         .expect("widen group");
     assert_eq!(widen.copies, 2);
+    // On ELF a function's size is its st_size: nothing inside it, such as
+    // an aarch64 mapping symbol, cuts it short.
+    let data = std::fs::read(&binary).expect("read");
+    let file = object::File::parse(&*data).expect("parse");
+    if file.format() == object::BinaryFormat::Elf {
+        use object::{Object as _, ObjectSymbol as _};
+        let st_size: u64 = file
+            .symbols()
+            .filter(|s| s.name().is_ok_and(|n| n.contains("5widen")))
+            .map(|s| s.size())
+            .sum();
+        assert_eq!(widen.bytes, st_size, "widen bytes and st_size");
+    }
     let attributed: u64 = analysis.groups.iter().map(|g| g.bytes).sum();
     assert_eq!(
         attributed + analysis.unattributed_bytes(),

@@ -50,7 +50,7 @@ your packaging step starts from.
 
 | Exit status | When | stderr |
 | --- | --- | --- |
-| 0 | success, including `diff` across other build conditions | notes only (`--format json`) |
+| 0 | success, including `diff` across other build conditions | nothing, or `mono-watch: note: ...` lines |
 | 1 | an input cannot be read or analyzed | `mono-watch: <file or name>: <reason>`, one line |
 | 2 | a usage error (unknown option, missing value, ...) | `mono-watch: <reason>`, then `For more information, try '--help'.` |
 
@@ -101,7 +101,7 @@ built otherwise is `base: missing`.
 | `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
 | `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
 | `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as other |
-| `--std-crates <a,b>` | none | crates counted as `std` besides `core`, `alloc` and `std`, such as `rustc_demangle`, which the standard library links in (`-` is read as `_`) |
+| `--std-crates <a,b>` | none | crates counted as `std` besides `core`, `alloc` and `std`, such as `rustc_demangle`, which the standard library links in (`-` is read as `_`); a crate given to both this and `--own-crates` counts as `std` |
 | `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
 | `--filter <regex>` | none | list only functions whose name (the group key, such as `app::describe`) matches this regular expression ([`regex-lite` syntax](https://docs.rs/regex-lite/0.1/regex_lite/#syntax), the `regex` syntax with `\w`, `\d`, `\s` and case folding ASCII only; literals and `.` match any character; unanchored, so use `^app::` for a prefix) |
 | `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |

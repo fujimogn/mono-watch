@@ -692,3 +692,16 @@ fn an_executable_base_is_named_by_its_path() {
     let value = json(&head, Base::NotGiven, &RenderOptions::default());
     assert!(value["base"]["path"].is_null());
 }
+
+/// The `filtered:` line quotes the pattern for a POSIX shell.
+#[test]
+fn the_filtered_line_quotes_a_quote() {
+    let head = record("c", 1_000, &[("a::f", 2, 600)]);
+    let mut options = RenderOptions::default();
+    options.set_filter("it's").expect("valid");
+    let text = render_text(&head, Base::NotGiven, &options);
+    assert!(
+        text.contains("  filtered: --filter 'it'\\''s'  (0 of 1 groups)\n"),
+        "{text}"
+    );
+}

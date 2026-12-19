@@ -162,7 +162,14 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'static>, String> 
         let Ok(name) = symbol.name_bytes() else {
             continue;
         };
-        if format == BinaryFormat::Elf && crate::read::is_mapping_symbol(name) {
+        // An Arm/AArch64 ELF mapping symbol (`$x`, `$d.1`, ...): STT_NOTYPE,
+        // and not a function. Written here apart from the reader on purpose.
+        if format == BinaryFormat::Elf
+            && symbol.kind() == object::SymbolKind::Unknown
+            && name.first() == Some(&b'$')
+            && matches!(name.get(1), Some(b'a' | b't' | b'd' | b'x'))
+            && matches!(name.get(2), None | Some(b'.'))
+        {
             continue;
         }
         let name = String::from_utf8_lossy(name);
