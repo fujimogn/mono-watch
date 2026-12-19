@@ -799,12 +799,10 @@ fn doubling_backrefs_in_written_text_stop_at_the_size_limit() {
             sym.push_str(&format!("B{}E", base62((3 + levels - k) as u64)));
         }
         let raw = format!("_R{sym}");
-        let start = std::time::Instant::now();
         assert_same_key(&raw);
-        assert!(
-            start.elapsed().as_secs() < 5,
-            "{levels} levels took too long"
-        );
+        // Past the limit (2^20 copies of `_` and more) the fast path must
+        // give up rather than finish; a hang is left to the test timeout.
+        assert_eq!(handled(&raw), levels < 20, "{levels} levels");
     }
 }
 
