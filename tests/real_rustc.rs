@@ -121,7 +121,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
     assert!(ok, "{stderr}");
     let (ok, stdout, stderr) = common(&head, "bbbbbbbbbbbb", "rustflags=", Some("aaaaaaaaaaaa"));
     assert!(ok, "{stderr}");
-    assert!(stdout.contains("base aaaaaaaaa (merge-base)"), "{stdout}");
+    assert!(stdout.contains("  base aaaaaaaaa\n"), "{stdout}");
     assert!(stdout.contains("app::widen  copies 2→3"), "{stdout}");
     let (ok, stdout, _) = common(
         &head,
@@ -130,10 +130,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
         Some("aaaaaaaaaaaa"),
     );
     assert!(ok);
-    assert!(
-        stdout.contains("no base (no record for merge-base aaaaaaaaa)"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("  base: missing (aaaaaaaaa)\n"), "{stdout}");
     let base_record = mono_watch::Cache::new(&cache).path(
         &mono_watch::Conditions::new("app", "t", "r", "rustflags="),
         "aaaaaaaaaaaa",
@@ -142,7 +139,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
     let (ok, stdout, _) = common(&head, "dddddddddddd", "rustflags=", Some("aaaaaaaaaaaa"));
     assert!(ok);
     assert!(
-        stdout.contains("no base (record for merge-base aaaaaaaaa is unreadable: "),
+        stdout.contains("  base: unreadable (aaaaaaaaa): "),
         "{stdout}"
     );
 }

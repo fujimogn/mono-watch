@@ -7,7 +7,7 @@ How to read the table, every option, Windows, and what a run costs. The
 
 | Line | Meaning |
 | --- | --- |
-| header | executable name, target, `rustc`, and the base it is compared with |
+| header | executable name, target and `rustc`, then the base: `base <commit>`, or `base: none`, `base: missing (<commit>)` or `base: unreadable (<commit>): <reason>` when there is nothing to compare with |
 | `__text` / `.text` | size of the text section, change from the base, file size, share counted as functions |
 | `breakdown` | own crates (`--own-crates`), dependencies, `std`/`core`/`alloc`, unattributed bytes |
 | `top increases` | functions that grew most since the base; `[NEW]` did not exist there; `[DEL]` counts removed functions |
@@ -72,7 +72,7 @@ turn it into these options.
 | `--build-conditions <text>` | yes | | anything else that changes code generation (profile settings, `RUSTFLAGS`); may be empty; records of different conditions are kept apart |
 | `--head <commit>` | yes | | commit the executable was built from |
 | `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
-| `--base <commit>` | no | none | commit to compare with, usually the merge-base; without it only absolute values are shown |
+| `--base <commit>` | no | none | commit whose record to compare with (for a branch, the merge-base is a common choice); without it only absolute values are shown |
 | `--no-record` | no | records are saved | do not save a record (for a dirty tree) |
 | `--top <n>` | no | 20 | rows in the list of duplicated functions |
 | `--top-increase <n>` | no | 5 | rows in the list of increases |
