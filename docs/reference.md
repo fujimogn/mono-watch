@@ -75,6 +75,16 @@ turn it into these options.
 white space is `{`, and as an executable otherwise. A record is what `track`
 writes to the cache or to `--record-out`.
 
+`diff` compares two records even when they were built under other
+conditions (another target, `rustc` or build conditions), since comparing
+before and after a toolchain update, or two profiles, is what it is for. It
+names every condition that differs, in the text
+(`conditions differ: rustc 1.99.0 -> rustc 1.100.1`) and in the JSON
+(`base.conditions`, `base.conditions_differ`). An executable records no
+conditions, so a `diff` that involves one says `conditions: not known`.
+`track` compares only records built under the same conditions; a record
+built otherwise is `base: missing`.
+
 ### Options of every command
 
 | Option | Default | Meaning |
@@ -195,6 +205,8 @@ schema 1, and does not change in 0.2.
 | `base.status` | string | `found`, `missing` (no record for the commit under the same conditions), `unreadable` (a record exists but cannot be used) or `none` (no base asked for) |
 | `base.commit` | string or null | the base commit (`diff`: the commit of OLD, or its path for an executable); null for `none` |
 | `base.reason` | string or null | why the record is `unreadable`; null otherwise |
+| `base.conditions` | string or null | `same`, `differ` (see `conditions_differ`) or `unknown` (an executable records no conditions); null unless `found` |
+| `base.conditions_differ` | array or null | the conditions that differ between the base and the target, out of `triple`, `rustc` and `build_conditions`; empty unless `conditions` is `differ`; null unless `found` |
 | `base.text_bytes` | number or null | text section size of the base; null unless `found` |
 | `base.text_delta` | number or null | `target.text_bytes` minus `base.text_bytes`; null unless `found` |
 | `base.unattributed_delta` | number or null | change of the unattributed bytes; null unless `found` |

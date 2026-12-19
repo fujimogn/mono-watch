@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use crate::compare::Comparison;
 use crate::error::Error;
 use crate::read::Analysis;
-use crate::record::Record;
+use crate::record::{Conditions, Record};
 
 /// What is known about the record to compare with.
 #[derive(Clone, Copy, Debug)]
@@ -17,10 +17,72 @@ pub enum Base<'a> {
     Missing { commit: &'a str },
     /// A record exists but cannot be used (broken file, other schema).
     Unreadable { commit: &'a str, error: &'a Error },
+    /// A record or executable to compare with. `conditions` are the base's
+    /// build conditions, or `None` for an executable, which records none.
+    /// Conditions that differ from the head's are named in the report; the
+    /// comparison is made either way.
     Found {
         commit: &'a str,
         comparison: &'a Comparison,
+        conditions: Option<&'a Conditions>,
     },
+}
+
+/// How the build conditions of the head and the base compare.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Agreement {
+    Same,
+    /// The JSON names of the conditions that differ, in a fixed order.
+    Differ(Vec<&'static str>),
+    /// One side is an executable, which records no conditions.
+    Unknown,
+}
+
+/// Compares the conditions of `head` with the base's.
+pub(crate) fn agreement(head: &Conditions, base: Option<&Conditions>) -> Agreement {
+    let Some(base) = base else {
+        return Agreement::Unknown;
+    };
+    if !known(head) || !known(base) {
+        return Agreement::Unknown;
+    }
+    let differ: Vec<&'static str> = [
+        ("triple", base.triple != head.triple),
+        ("rustc", base.rustc != head.rustc),
+        (
+            "build_conditions",
+            base.build_conditions != head.build_conditions,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, differs)| differs.then_some(name))
+    .collect();
+    if differ.is_empty() {
+        Agreement::Same
+    } else {
+        Agreement::Differ(differ)
+    }
+}
+
+/// Whether the conditions were given (an executable read by `show` or `diff`
+/// has none).
+pub(crate) fn known(conditions: &Conditions) -> bool {
+    !(conditions.triple.is_empty() && conditions.rustc.is_empty())
+}
+
+/// The text, or `(empty)`.
+fn shown(text: &str) -> &str {
+    if text.is_empty() { "(empty)" } else { text }
+}
+
+/// `rustc <version>`, without doubling `rustc` when the value is the whole
+/// `rustc -V` line.
+fn rustc_label(value: &str) -> String {
+    if value.starts_with("rustc ") {
+        value.to_owned()
+    } else {
+        format!("rustc {value}")
+    }
 }
 
 impl Base<'_> {
@@ -100,6 +162,32 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         (true, true) => {}
     }
     let _ = writeln!(out, "\n  {base_text}");
+    if let Base::Found { conditions, .. } = base {
+        match agreement(c, conditions) {
+            Agreement::Same => {}
+            Agreement::Unknown => {
+                let _ = writeln!(out, "  conditions: not known (an executable records none)");
+            }
+            Agreement::Differ(names) => {
+                let base = conditions.expect("known conditions");
+                let parts: Vec<String> = names
+                    .iter()
+                    .map(|&name| match name {
+                        "triple" => format!("triple {} -> {}", base.triple, c.triple),
+                        "rustc" => {
+                            format!("{} -> {}", rustc_label(&base.rustc), rustc_label(&c.rustc))
+                        }
+                        _ => format!(
+                            "build conditions {} -> {}",
+                            shown(&base.build_conditions),
+                            shown(&c.build_conditions)
+                        ),
+                    })
+                    .collect();
+                let _ = writeln!(out, "  conditions differ: {}", parts.join(", "));
+            }
+        }
+    }
     let delta = comparison.map_or(String::new(), |c| {
         format!(
             " ({} B, {})",

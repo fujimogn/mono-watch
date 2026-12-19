@@ -37,6 +37,7 @@ fn report_shows_increases_unattributed_and_copies() {
         Base::Found {
             commit: "feedfacecafe",
             comparison: &comparison,
+            conditions: Some(&head.conditions),
         },
         &options(&["a".to_owned()]),
     );
@@ -146,6 +147,7 @@ fn zero_rows_means_every_row() {
     let found = Base::Found {
         commit: "feedfacecafe",
         comparison: &comparison,
+        conditions: Some(&head.conditions),
     };
     let rows = |text: &str| text.lines().filter(|l| l.contains("a::f")).count();
     let default = render_text(&head, found, &RenderOptions::default());
@@ -189,6 +191,7 @@ fn the_report_never_calls_the_base_the_merge_base() {
         Base::Found {
             commit: "feedfacecafe",
             comparison: &comparison,
+            conditions: Some(&head.conditions),
         },
     ] {
         let text = render_text(&head, base, &RenderOptions::default());
@@ -214,6 +217,7 @@ fn json_tells_no_change_from_not_comparable() {
         Base::Found {
             commit: "feedfacecafe",
             comparison: &same,
+            conditions: Some(&head.conditions),
         },
         &RenderOptions::default(),
     );
@@ -267,6 +271,7 @@ fn json_lists_every_change_and_group_and_they_add_up() {
         Base::Found {
             commit: "feedfacecafe",
             comparison: &comparison,
+            conditions: Some(&head.conditions),
         },
         &options,
     );
@@ -356,6 +361,7 @@ fn json_keys_match_the_reference_table() {
         Base::Found {
             commit: "feedfacecafe",
             comparison: &comparison,
+            conditions: Some(&head.conditions),
         },
         &RenderOptions::default(),
     );
@@ -391,4 +397,76 @@ fn own_crates_read_dashes_as_underscores() {
     assert_eq!((split.own, split.dependencies), (300, 200));
     assert_eq!(breakdown(&head.analysis, &["my_app".to_owned()]), split);
     assert_eq!(breakdown(&head.analysis, &["my-ap".to_owned()]).own, 0);
+}
+
+fn found_with<'a>(
+    head: &'a Record,
+    comparison: &'a crate::Comparison,
+    conditions: Option<&'a Conditions>,
+) -> Base<'a> {
+    let _ = head;
+    Base::Found {
+        commit: "feedfacecafe",
+        comparison,
+        conditions,
+    }
+}
+
+/// Records built under other conditions are still compared, and every
+/// difference is stated in the text and the JSON.
+#[test]
+fn a_base_under_other_conditions_is_compared_and_the_differences_named() {
+    let base = record("profile=release", 1_000, &[("a::f", 2, 600)]);
+    let mut head = record("profile=dist", 1_200, &[("a::f", 3, 900)]);
+    head.conditions.rustc = "rustc 1.101.0".to_owned();
+    let comparison = compare(&base.analysis, &head.analysis);
+    let options = RenderOptions::default();
+    let text = render_text(
+        &head,
+        found_with(&head, &comparison, Some(&base.conditions)),
+        &options,
+    );
+    assert!(
+        text.contains("  conditions differ: rustc 1.100.1 -> rustc 1.101.0, build conditions profile=release -> profile=dist\n"),
+        "{text}"
+    );
+    assert!(text.contains("a::f  copies 2→3"), "{text}");
+    let value = json(
+        &head,
+        found_with(&head, &comparison, Some(&base.conditions)),
+        &options,
+    );
+    assert_eq!(value["base"]["conditions"], "differ");
+    assert_eq!(
+        value["base"]["conditions_differ"],
+        serde_json::json!(["rustc", "build_conditions"])
+    );
+    assert_eq!(value["changes"].as_array().unwrap().len(), 1);
+
+    let same = render_text(
+        &head,
+        found_with(&head, &comparison, Some(&head.conditions)),
+        &options,
+    );
+    assert!(!same.contains("conditions"), "{same}");
+    let value = json(
+        &head,
+        found_with(&head, &comparison, Some(&head.conditions)),
+        &options,
+    );
+    assert_eq!(value["base"]["conditions"], "same");
+    assert_eq!(value["base"]["conditions_differ"], serde_json::json!([]));
+
+    // An executable has no conditions: the comparison says so.
+    let unknown = render_text(&head, found_with(&head, &comparison, None), &options);
+    assert!(
+        unknown.contains("  conditions: not known (an executable records none)\n"),
+        "{unknown}"
+    );
+    let value = json(&head, found_with(&head, &comparison, None), &options);
+    assert_eq!(value["base"]["conditions"], "unknown");
+    assert_eq!(value["base"]["conditions_differ"], serde_json::json!([]));
+    let none = json(&head, Base::NotGiven, &options);
+    assert!(none["base"]["conditions"].is_null());
+    assert!(none["base"]["conditions_differ"].is_null());
 }
