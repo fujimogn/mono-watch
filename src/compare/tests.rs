@@ -6,7 +6,7 @@ fn analysis(text: u64, groups: &[(&str, u64, u64)]) -> Analysis {
         .iter()
         .map(|&(key, copies, bytes)| Group {
             key: key.to_owned(),
-            krate: "a".to_owned(),
+            crate_name: "a".to_owned(),
             copies,
             bytes,
         })

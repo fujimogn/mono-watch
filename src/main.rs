@@ -169,12 +169,12 @@ fn run(args: &Args) -> Result<String, Error> {
     if args.record
         && let Err(reason) = cache.store(&head)
     {
-        notes.push(format!("  note: record not saved: {reason}\n"));
+        notes.push(format!("  note: record not saved: {}\n", reason.report()));
     }
     if let Some(path) = &args.json_out
         && let Err(reason) = head.write_to(path)
     {
-        notes.push(format!("  note: JSON not written: {reason}\n"));
+        notes.push(format!("  note: JSON not written: {}\n", reason.report()));
     }
     let loaded = args
         .base
@@ -185,9 +185,11 @@ fn run(args: &Args) -> Result<String, Error> {
         _ => None,
     };
     let base = match (&loaded, &comparison) {
-        (None, _) => Base::None,
+        (None, _) => Base::NotGiven,
         (Some((commit, _)), Some(comparison)) => Base::Found { commit, comparison },
-        (Some((commit, Lookup::Unreadable(error))), None) => Base::Unreadable { commit, error },
+        (Some((commit, Lookup::Unreadable { error, .. })), None) => {
+            Base::Unreadable { commit, error }
+        }
         (Some((commit, _)), None) => Base::Missing { commit },
     };
     let mut options = RenderOptions::default();
@@ -221,7 +223,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("mono-watch: {}: {error}", args.name);
+            eprintln!("mono-watch: {}: {}", args.name, error.report());
             ExitCode::from(2)
         }
     }

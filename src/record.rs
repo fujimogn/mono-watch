@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::error::{Error, IoOperation};
+use crate::error::{Error, ErrorKind};
 use crate::read::{Analysis, Group};
 
 const SCHEMA: u64 = 1;
@@ -89,7 +89,7 @@ impl Record {
             "file_bytes": a.file_bytes,
             "counted_bytes": a.counted_bytes,
             "groups": a.groups.iter().map(|g| serde_json::json!({
-                "key": g.key, "crate": g.krate, "copies": g.copies, "bytes": g.bytes,
+                "key": g.key, "crate": g.crate_name, "copies": g.copies, "bytes": g.bytes,
             })).collect::<Vec<_>>(),
         })
     }
@@ -126,7 +126,7 @@ impl Record {
                 "{{\"bytes\":{},\"copies\":{},",
                 group.bytes, group.copies
             );
-            text(&mut out, "crate", &group.krate);
+            text(&mut out, "crate", &group.crate_name);
             out.push(b',');
             text(&mut out, "key", &group.key);
             out.push(b'}');
@@ -150,7 +150,8 @@ impl Record {
     /// created.
     ///
     /// # Errors
-    /// [`Error::Io`] when the directory or the file cannot be written.
+    /// An [`ErrorKind::Io`] error when the directory or the file cannot be
+    /// written.
     pub fn write_to(&self, path: &Path) -> Result<(), Error> {
         write_atomic(path, &self.to_json_string())
     }
@@ -159,12 +160,13 @@ impl Record {
     /// it and 0.1 wrote it.
     ///
     /// # Errors
-    /// [`Error::Record`] when the text is not JSON or not a valid schema 1
+    /// An [`ErrorKind::Record`] error when the text is not JSON or not a valid schema 1
     /// record.
     pub fn from_json_str(text: &str) -> Result<Self, Error> {
-        let value: Value =
-            serde_json::from_str(text).map_err(|error| Error::Record(error.to_string()))?;
-        Self::from_json(&value).map_err(Error::Record)
+        let value: Value = serde_json::from_str(text).map_err(|error| {
+            Error::new(ErrorKind::Record, "record is not valid JSON").with_source(error)
+        })?;
+        Self::from_json(&value).map_err(|reason| Error::new(ErrorKind::Record, reason))
     }
 
     fn from_json(value: &Value) -> Result<Self, String> {
@@ -189,7 +191,7 @@ impl Record {
             .map(|g| {
                 Ok(Group {
                     key: g["key"].as_str().ok_or("group has no key")?.to_owned(),
-                    krate: g["crate"].as_str().ok_or("group has no crate")?.to_owned(),
+                    crate_name: g["crate"].as_str().ok_or("group has no crate")?.to_owned(),
                     copies: number(g, "copies")?,
                     bytes: number(g, "bytes")?,
                 })
@@ -248,8 +250,13 @@ pub enum Lookup {
     Found(Record),
     /// No record of the commit under the same conditions.
     Missing,
-    /// A record exists but cannot be used (broken file, other schema).
-    Unreadable(Error),
+    /// A record exists at `path` but cannot be used (broken file, other
+    /// schema).
+    #[non_exhaustive]
+    Unreadable {
+        path: PathBuf,
+        error: Error,
+    },
 }
 
 impl Cache {
@@ -275,7 +282,8 @@ impl Cache {
     /// returns the path.
     ///
     /// # Errors
-    /// [`Error::Io`] when the directory or the file cannot be written.
+    /// An [`ErrorKind::Io`] error when the directory or the file cannot be
+    /// written.
     pub fn store(&self, record: &Record) -> Result<PathBuf, Error> {
         let path = self.path(&record.conditions, &record.commit);
         record.write_to(&path)?;
@@ -289,10 +297,16 @@ impl Cache {
         match std::fs::read_to_string(&path) {
             Ok(text) => match Record::from_json_str(&text) {
                 Ok(record) => Lookup::Found(record),
-                Err(error) => Lookup::Unreadable(error),
+                Err(error) => Lookup::Unreadable {
+                    error: error.with_path(&path),
+                    path,
+                },
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Lookup::Missing,
-            Err(error) => Lookup::Unreadable(Error::io(IoOperation::Read, &path, error)),
+            Err(error) => Lookup::Unreadable {
+                error: Error::io("read", &path, error),
+                path,
+            },
         }
     }
 }
@@ -304,8 +318,7 @@ impl Cache {
 /// Returns a one-line reason when the directory or file cannot be written.
 fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(IoOperation::CreateDirectory, parent, e))?;
+        std::fs::create_dir_all(parent).map_err(|e| Error::io("create", parent, e))?;
     }
     // Each writer has its own partial file, so two runs recording the same
     // commit at once (two worktrees, say) do not truncate each other.
@@ -313,10 +326,8 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let partial = path.with_extension(format!("json.{}.{unique}.partial", std::process::id()));
     let result = std::fs::write(&partial, text)
-        .map_err(|e| Error::io(IoOperation::Write, &partial, e))
-        .and_then(|()| {
-            std::fs::rename(&partial, path).map_err(|e| Error::io(IoOperation::Write, path, e))
-        });
+        .map_err(|e| Error::io("write", &partial, e))
+        .and_then(|()| std::fs::rename(&partial, path).map_err(|e| Error::io("write", path, e)));
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
