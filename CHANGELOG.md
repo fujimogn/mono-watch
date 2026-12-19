@@ -7,6 +7,8 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 The command line and the library API change without a deprecation period;
 see [Migrating from 0.1](#migrating-from-01). Records (schema 1) written by
 0.1 are read unchanged.
@@ -98,6 +100,7 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/fujimogn/mono-watch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/fujimogn/mono-watch/releases/tag/v0.1.0
