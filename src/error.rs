@@ -40,6 +40,8 @@ pub enum ErrorKind {
     Io,
     /// A record JSON is not a valid schema 1 record.
     Record,
+    /// A filter is not a valid regular expression.
+    InvalidFilter,
 }
 
 impl Error {

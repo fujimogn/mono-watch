@@ -107,11 +107,11 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     out.number("counted_bytes", a.counted_bytes);
     out.raw("}");
 
-    let split = breakdown(a, &options.own_crates);
+    let split = breakdown(a, &options.own_crates, &options.std_crates);
     out.open("breakdown", "{");
     out.number("own", split.own);
-    out.number("std", split.standard);
-    out.number("other", split.dependencies);
+    out.number("std", split.std);
+    out.number("other", split.other);
     out.number("unattributed", split.unattributed);
     out.boolean("own_given", !options.own_crates.is_empty());
     out.raw("}");
@@ -127,6 +127,12 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     match commit {
         Some(commit) => out.known("commit", commit),
         None => out.null("commit"),
+    }
+    match base {
+        Base::Found {
+            path: Some(path), ..
+        } => out.text("path", &path.display().to_string()),
+        _ => out.null("path"),
     }
     match &reason {
         Some(reason) => out.text("reason", reason),
@@ -173,11 +179,15 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         Some(cmp) => {
             out.open("changes", "[");
             for change in &cmp.changes {
+                let crate_name = crate::group::crate_of(&change.key);
+                let class = class(&crate_name, options);
+                if !options.shows(&change.key, class) {
+                    continue;
+                }
                 out.element();
                 out.text("key", &change.key);
-                let crate_name = crate::group::crate_of(&change.key);
                 out.text("crate", &crate_name);
-                out.text("class", class(&crate_name, &options.own_crates));
+                out.text("class", class.as_str());
                 out.text("status", change.status().as_str());
                 out.number("before_copies", change.before_copies);
                 out.number("after_copies", change.after_copies);
@@ -192,15 +202,38 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     }
 
     out.open("groups", "[");
+    let mut shown = 0usize;
     for group in &a.groups {
+        let class = class(&group.crate_name, options);
+        if !options.shows(&group.key, class) {
+            continue;
+        }
+        shown += 1;
         out.element();
         out.text("key", &group.key);
         out.text("crate", &group.crate_name);
-        out.text("class", class(&group.crate_name, &options.own_crates));
+        out.text("class", class.as_str());
         out.number("copies", group.copies);
         out.number("bytes", group.bytes);
         out.raw("}");
     }
-    out.raw("]}\n");
+    out.raw("]");
+
+    out.open("filter", "{");
+    out.open("scope", "[");
+    for (i, name) in options.scope.names().iter().enumerate() {
+        if i > 0 {
+            out.raw(",");
+        }
+        out.string(name);
+    }
+    out.raw("]");
+    match options.filter() {
+        Some(pattern) => out.text("regex", pattern),
+        None => out.null("regex"),
+    }
+    out.number("shown", shown);
+    out.number("total", a.groups.len());
+    out.raw("}}\n");
     String::from_utf8(out.0).expect("JSON written from strings is UTF-8")
 }

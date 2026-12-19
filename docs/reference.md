@@ -9,7 +9,8 @@ How to read the table, every option, Windows, and what a run costs. The
 | --- | --- |
 | header | executable name, target and `rustc`, then the base: `base <commit>`, or `base: none`, `base: missing (<commit>)` or `base: unreadable (<commit>): <reason>` when there is nothing to compare with |
 | `__text` / `.text` | size of the text section, change from the base, file size, share counted as functions |
-| `breakdown` | own crates (`--own-crates`), dependencies, `std`/`core`/`alloc`, unattributed bytes |
+| `breakdown` | own crates (`--own-crates`), other crates, `std`/`core`/`alloc` (and `--std-crates`), unattributed bytes |
+| `filtered` | shown only with `--scope` or `--filter`: how the lists were narrowed and how many groups are listed; the lines above it still count everything |
 | `top increases` | functions that grew most since the base; `[NEW]` did not exist there; `[DEL]` counts removed functions |
 | `[inlined or unattributed]` | growth of the text section that no function symbol explains |
 | `top duplicated` | groups with 2 or more copies, largest total first: total bytes, copies, share of the text section, name |
@@ -20,9 +21,12 @@ instead of `impl Trait`, or reducing the number of types a function is called
 with.
 
 Function sizes are `st_size` on ELF, cut at the next symbol, and approximate on
-Mach-O (the distance to the next symbol). ELF mapping symbols on aarch64 (`$x`,
-`$d`) are not supported yet; reading aarch64 Linux executables is outside the
-tested range.
+Mach-O (the distance to the next symbol). On aarch64 ELF, the mapping symbols
+the assembler puts inside functions (`$x` where code starts, `$d` at a
+literal pool) are neither functions nor where one ends, so a function keeps
+its whole `st_size`. Linux x86_64 and aarch64, macOS arm64 and Windows x86_64
+are each tested on every change, with the same program and the same expected
+copies.
 
 A function that the compiler inlined everywhere has no symbol of its own, so
 its copies are outside every count in the table; their bytes show up inside
@@ -39,14 +43,19 @@ built with the parent's profile and lock, not the ones you meant to watch.
 
 Pass the executable **before it is stripped**. mono-watch needs the symbol
 table; a stripped executable is reported as `no function symbols ...
-(stripped executable? build with CARGO_PROFILE_RELEASE_STRIP=none)` with exit status 2. If your profile sets
+(stripped executable? build with CARGO_PROFILE_RELEASE_STRIP=none)` with exit status 1. If your profile sets
 `strip = true` or `strip = "symbols"`, build a copy with
 `CARGO_PROFILE_RELEASE_STRIP=none`, or point mono-watch at the unstripped file
 your packaging step starts from.
 
-Exit status: 0 on success, 2 when the executable cannot be analyzed (one
-line on stderr), 64 on a usage error. A record that cannot be written is a
-note in the table, not a failure.
+| Exit status | When | stderr |
+| --- | --- | --- |
+| 0 | success, including `diff` across other build conditions | notes only (`--format json`) |
+| 1 | an input cannot be read or analyzed | `mono-watch: <file or name>: <reason>`, one line |
+| 2 | a usage error (unknown option, missing value, ...) | `mono-watch: <reason>`, then `For more information, try '--help'.` |
+
+These are the statuses Cargo and clap-based tools use. A record that cannot
+be written is a note in the table, not a failure.
 
 Records are compared only when the target, `rustc` and build conditions are
 the same, so a toolchain update starts a new series instead of showing a
@@ -91,7 +100,10 @@ built otherwise is `base: missing`.
 | --- | --- | --- |
 | `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
 | `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
-| `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
+| `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as other |
+| `--std-crates <a,b>` | none | crates counted as `std` besides `core`, `alloc` and `std`, such as `rustc_demangle`, which the standard library links in (`-` is read as `_`) |
+| `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
+| `--filter <regex>` | none | list only functions whose name (the group key, such as `app::describe`) matches this regular expression ([`regex-lite` syntax](https://docs.rs/regex-lite/0.1/regex_lite/#syntax), the `regex` syntax with `\w`, `\d`, `\s` and case folding ASCII only; literals and `.` match any character; unanchored, so use `^app::` for a prefix) |
 | `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |
 | `--help`, `-h` | | print the usage of the command and exit 0 |
 | `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
@@ -125,7 +137,7 @@ A value can follow its option (`--name app`) or be joined to it with `=`
 file. An unknown command or option, a wrong number of files, a missing
 value, a missing required option, an option given twice, or an option name
 in the place of a value (`--name --top 3`, most likely a value left out) is a
-usage error (exit status 64). `--help` and `--version` count only where an
+usage error (exit status 2). `--help` and `--version` count only where an
 option is expected.
 
 ### From 0.1
@@ -137,9 +149,19 @@ option is expected.
 | `mono-watch --binary <path> ...` | `mono-watch track <path> ...` |
 | `--head <commit>` | `--commit <commit>` |
 | `--json-out <path>` | `--record-out <path>` |
+| exit status 2 when an input cannot be analyzed, 64 on a usage error | 1 and 2, as Cargo and clap |
+| a heading of `rustc rustc 1.x` when given the whole `rustc -V` | `rustc` once |
 
 Records written by 0.1 (schema 1) are read by 0.2 unchanged, at the same
 path in the cache.
+
+The `rustc` value is part of a record's path. The 0.1 README passed only the
+version (`rustc -V | cut -d' ' -f2`, such as `1.100.1`); the 0.2 README
+passes the whole line (`rustc -V`, such as `rustc 1.100.1 (20ddd0171
+2026-11-25)`), so two nightlies of one version are kept apart. Pass the same
+value as before and the series goes on; switch to the whole line and the
+first run after the switch finds no base record (`base: missing`), and the
+series continues from there.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
 `analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
@@ -163,7 +185,7 @@ one of these to change, please open an issue describing the case.
 `--format json` writes the report as one JSON object on one line on stdout,
 for every command. Notes that the text report would show (a record that
 could not be saved) go to stderr, so stdout is always one JSON document.
-Errors are the same as with text: one line on stderr and exit status 2.
+Errors are the same as with text: one line on stderr and exit status 1.
 
 The JSON lists every group and every change; `--top` and `--top-increase`
 shape only the text tables. Two cases that look alike in a table are
@@ -197,20 +219,21 @@ schema 1, and does not change in 0.2.
 | `target.counted_bytes` | number | bytes counted as functions; never above `text_bytes` |
 | `breakdown` | object | the text section split by where the code comes from; the four numbers add up to `target.text_bytes` |
 | `breakdown.own` | number | groups of `--own-crates` |
-| `breakdown.std` | number | `std`, `core` and `alloc` |
+| `breakdown.std` | number | `std`, `core`, `alloc` and `--std-crates` |
 | `breakdown.other` | number | every other crate, and symbols that are not Rust |
 | `breakdown.unattributed` | number | bytes no counted function owns |
 | `breakdown.own_given` | boolean | whether `--own-crates` was given; without it `own` is 0 and your code is in `other` |
 | `base` | object | what the report is compared with |
 | `base.status` | string | `found`, `missing` (no record for the commit under the same conditions), `unreadable` (a record exists but cannot be used) or `none` (no base asked for) |
-| `base.commit` | string or null | the base commit (`diff`: the commit of OLD, or its path for an executable); null for `none` |
+| `base.commit` | string or null | the base commit (`diff`: the commit of the OLD record); null for `none` and for an executable |
+| `base.path` | string or null | `diff`: the path of OLD when it is an executable; null otherwise |
 | `base.reason` | string or null | why the record is `unreadable`; null otherwise |
 | `base.conditions` | string or null | `same`, `differ` (see `conditions_differ`) or `unknown` (an executable records no conditions); null unless `found` |
 | `base.conditions_differ` | array or null | the conditions that differ between the base and the target, out of `triple`, `rustc` and `build_conditions`; empty unless `conditions` is `differ`; null unless `found` |
 | `base.text_bytes` | number or null | text section size of the base; null unless `found` |
 | `base.text_delta` | number or null | `target.text_bytes` minus `base.text_bytes`; null unless `found` |
 | `base.unattributed_delta` | number or null | change of the unattributed bytes; null unless `found` |
-| `changes` | array or null | every group that changed, largest increase first; null unless `base.status` is `found`. The `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
+| `changes` | array or null | every listed group that changed, largest increase first; null unless `base.status` is `found`. Without `--scope` and `--filter`, the `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
 | `changes[].key` | string | the function without type arguments |
 | `changes[].crate` | string | its crate (`std` for `core`, `alloc` and `std`) |
 | `changes[].class` | string | `own`, `std` or `other`, as in `breakdown` |
@@ -220,12 +243,17 @@ schema 1, and does not change in 0.2.
 | `changes[].before_bytes` | number | bytes in the base |
 | `changes[].after_bytes` | number | bytes now |
 | `changes[].delta` | number | `after_bytes` minus `before_bytes` |
-| `groups` | array | every group, largest first, including those with one copy |
+| `groups` | array | every group listed (all of them unless `--scope` or `--filter` narrow it), largest first, including those with one copy |
 | `groups[].key` | string | the function without type arguments |
 | `groups[].crate` | string | its crate |
 | `groups[].class` | string | `own`, `std` or `other` |
 | `groups[].copies` | number | copies |
 | `groups[].bytes` | number | bytes of all copies |
+| `filter` | object | what the lists were narrowed to; the totals (`target`, `breakdown`, `base`) always count everything |
+| `filter.scope` | array | the classes listed, out of `own`, `std` and `other` |
+| `filter.regex` | string or null | `--filter`, or null |
+| `filter.shown` | number | groups listed in `groups` |
+| `filter.total` | number | groups in the executable |
 
 ## Windows
 
@@ -246,9 +274,9 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release
 ```
 
 Line tables do not change the generated code. Without them mono-watch stops
-with exit status 2 and one line, `no procedure records for the executable's
+with exit status 1 and one line, `no procedure records for the executable's
 own code in the PDB`, instead of a table that misses those copies. A missing
-PDB is also exit status 2 (`cannot find the PDB ...`). When mono-watch
+PDB is also exit status 1 (`cannot find the PDB ...`). When mono-watch
 cannot tell which objects are your crate's (an unusual linker), it reads
 every function the PDB names, and stops only if the PDB has no procedure
 records at all. Sizes on Windows are the PDB procedure lengths, cut at the

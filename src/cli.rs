@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use mono_watch::{RenderOptions, Scope};
+
 pub const USAGE: &str = "\
 usage: mono-watch <command> [options]
 
@@ -16,12 +18,18 @@ options of every command:
   -n, --top <N>             rows of duplicated functions (default 20, 0 for all)
       --top-increase <N>    rows of increases (default 5, 0 for all)
       --own-crates <A,B>    crates counted as your own (`-` is read as `_`)
+      --std-crates <A,B>    crates counted as std besides core, alloc and std
+      --scope <LIST>        classes to list: own, std, other (default all)
+      --filter <REGEX>      list only functions whose name matches (\\w, \\d
+                            and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
 
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit
 
-`mono-watch <command> --help` shows the options of one command.";
+`mono-watch help <command>` shows the options of one command.
+
+exit status: 0 success, 1 an input cannot be read or analyzed, 2 usage error";
 
 pub const SHOW_USAGE: &str = "\
 usage: mono-watch show <FILE> [--pdb <PATH>] [options]
@@ -75,9 +83,7 @@ pub enum Format {
 #[derive(Debug)]
 pub struct Display {
     pub format: Format,
-    pub top: usize,
-    pub top_increase: usize,
-    pub own_crates: Vec<String>,
+    pub options: RenderOptions,
 }
 
 #[derive(Debug)]
@@ -122,11 +128,10 @@ pub enum Request {
     Version,
 }
 
-/// A usage error: the reason and the usage text to print after it.
+/// A usage error, with its one-line reason.
 #[derive(Debug)]
 pub struct UsageError {
     pub reason: String,
-    pub usage: &'static str,
 }
 
 /// One option: its long name without `--`, an optional short form, and
@@ -154,7 +159,7 @@ const fn switch(long: &'static str) -> Opt {
 }
 
 /// The options of every command.
-const DISPLAY: [Opt; 4] = [
+const DISPLAY: [Opt; 7] = [
     Opt {
         long: "top",
         short: Some("-n"),
@@ -162,6 +167,9 @@ const DISPLAY: [Opt; 4] = [
     },
     valued("top-increase"),
     valued("own-crates"),
+    valued("std-crates"),
+    valued("scope"),
+    valued("filter"),
     valued("format"),
 ];
 /// `--help` and `--version` count only where an option is expected.
@@ -198,15 +206,23 @@ enum Read {
 
 /// Reads the whole command line (without the program name).
 pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageError> {
-    let usage_error = |reason: String| UsageError {
-        reason,
-        usage: USAGE,
-    };
+    let usage_error = |reason: String| UsageError { reason };
     let Some(command) = raw.next() else {
         return Err(usage_error("no command given".to_owned()));
     };
-    let (options, usage, positional): (&[Opt], _, _) = match command.as_str() {
-        "--help" | "-h" | "help" => return Ok(Request::Help(USAGE)),
+    let (options, usage, positional): (&[Opt], &'static str, &[&str]) = match command.as_str() {
+        "--help" | "-h" => return Ok(Request::Help(USAGE)),
+        "help" => {
+            return match raw.next().as_deref() {
+                None => Ok(Request::Help(USAGE)),
+                Some("show") => Ok(Request::Help(SHOW_USAGE)),
+                Some("diff") => Ok(Request::Help(DIFF_USAGE)),
+                Some("track") => Ok(Request::Help(TRACK_USAGE)),
+                Some(other) => Err(usage_error(format!(
+                    "unknown command {other} (expected show, diff or track)"
+                ))),
+            };
+        }
         "--version" | "-V" => return Ok(Request::Version),
         "show" => (&SHOW, SHOW_USAGE, &["<FILE>"][..]),
         "diff" => (&DIFF, DIFF_USAGE, &["<OLD>", "<NEW>"][..]),
@@ -222,7 +238,7 @@ pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageErro
             )));
         }
     };
-    let fail = |reason: String| UsageError { reason, usage };
+    let fail = |reason: String| UsageError { reason };
     let mut parsed = match read(raw, options).map_err(fail)? {
         Read::Parsed(parsed) => parsed,
         Read::Help => return Ok(Request::Help(usage)),
@@ -282,25 +298,49 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
             v.parse().map_err(|_| format!("not a number: {v}"))
         })
     };
-    let format = match values.remove("format").as_deref() {
-        None | Some("text") => Format::Text,
-        Some("json") => Format::Json,
-        Some(other) => return Err(format!("--format is text or json, not {other}")),
-    };
-    Ok(Display {
-        format,
-        top: number(values.remove("top"), 20)?,
-        top_increase: number(values.remove("top-increase"), 5)?,
-        own_crates: values
-            .remove("own-crates")
+    let list = |value: Option<String>| -> Vec<String> {
+        value
             .map(|list| {
                 list.split(',')
                     .filter(|c| !c.is_empty())
                     .map(str::to_owned)
                     .collect()
             })
-            .unwrap_or_default(),
-    })
+            .unwrap_or_default()
+    };
+    let format = match values.remove("format").as_deref() {
+        None | Some("text") => Format::Text,
+        Some("json") => Format::Json,
+        Some(other) => return Err(format!("--format is text or json, not {other}")),
+    };
+    let mut options = RenderOptions::default();
+    options.top = number(values.remove("top"), options.top)?;
+    options.top_increase = number(values.remove("top-increase"), options.top_increase)?;
+    options.own_crates = list(values.remove("own-crates"));
+    options.std_crates = list(values.remove("std-crates"));
+    if let Some(given) = values.remove("scope") {
+        let mut scope = Scope::none();
+        for name in given.split(',').filter(|n| !n.is_empty()) {
+            match name {
+                "own" => scope.own = true,
+                "std" => scope.std = true,
+                "other" => scope.other = true,
+                other => {
+                    return Err(format!("--scope takes own, std and other, not {other}"));
+                }
+            }
+        }
+        if scope == Scope::none() {
+            return Err("--scope needs at least one of own, std and other".to_owned());
+        }
+        options.scope = scope;
+    }
+    if let Some(pattern) = values.remove("filter") {
+        options
+            .set_filter(&pattern)
+            .map_err(|error| error.report())?;
+    }
+    Ok(Display { format, options })
 }
 
 /// Reads the arguments after the command in order, up to `--help` or
@@ -333,8 +373,12 @@ fn read(mut raw: impl Iterator<Item = String>, options: &[Opt]) -> Result<Read, 
             "--version" | "-V" => return Ok(Read::Version),
             _ => {}
         }
+        // `--name=value`, and a short option with its value attached (`-n5`).
         let (name, inline) = match arg.split_once('=') {
             Some((name, value)) => (name, Some(value.to_owned())),
+            None if !arg.starts_with("--") && arg.len() > 2 && arg.is_char_boundary(2) => {
+                (&arg[..2], Some(arg[2..].to_owned()))
+            }
             None => (arg.as_str(), None),
         };
         let opt = find(name).ok_or_else(|| format!("unknown option {name}"))?;

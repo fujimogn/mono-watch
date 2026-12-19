@@ -2,17 +2,18 @@
 //! difference between two, or record one per commit and compare it with a
 //! base record.
 //!
-//! Exit status: 0 on success, 2 when an input cannot be analyzed (the reason
-//! is one line on stderr), 64 on a usage error. A record that cannot be
-//! written is a note in the report, not a failure.
+//! Exit status, as Cargo and clap use them: 0 on success, 1 when an input
+//! cannot be read or analyzed, 2 on a usage error. Either error is one line
+//! on stderr (a usage error adds a pointer to `--help`). A record that
+//! cannot be written is a note in the report, not a failure.
 
 use std::io::Read as _;
 use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions, analyze_file,
-    compare, render_json, render_text,
+    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, analyze_file, compare,
+    render_json, render_text,
 };
 
 mod cli;
@@ -23,8 +24,11 @@ fn main() -> ExitCode {
     let request = match cli::parse(std::env::args().skip(1)) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("mono-watch: {}\n{}", error.reason, error.usage);
-            return ExitCode::from(64);
+            eprintln!(
+                "mono-watch: {}\n\nFor more information, try '--help'.",
+                error.reason
+            );
+            return ExitCode::from(2);
         }
     };
     let result = match request {
@@ -47,7 +51,7 @@ fn main() -> ExitCode {
         }
         Err((what, reason)) => {
             eprintln!("mono-watch: {what}: {reason}");
-            ExitCode::from(2)
+            ExitCode::FAILURE
         }
     }
 }
@@ -55,14 +59,6 @@ fn main() -> ExitCode {
 /// What an error is about (the file, or the name of a tracked executable)
 /// and the one-line reason.
 type Failure = (String, String);
-
-fn render_options(display: &Display) -> RenderOptions {
-    let mut options = RenderOptions::default();
-    options.top = display.top;
-    options.top_increase = display.top_increase;
-    options.own_crates.clone_from(&display.own_crates);
-    options
-}
 
 /// Whether the record came with conditions (`track`), not from an
 /// executable read without them.
@@ -72,10 +68,9 @@ fn known(record: &Record) -> bool {
 
 /// The report in the asked format.
 fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
-    let options = render_options(display);
     match display.format {
-        Format::Text => render_text(head, base, &options),
-        Format::Json => render_json(head, base, &options),
+        Format::Text => render_text(head, base, &display.options),
+        Format::Json => render_json(head, base, &display.options),
     }
 }
 
@@ -131,14 +126,10 @@ fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
     let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
     let comparison = compare(&old.analysis, &new.analysis);
-    // An executable has no commit; its path stands for it in the report.
-    let label = if old.commit.is_empty() {
-        diff.old.display().to_string()
-    } else {
-        old.commit.clone()
-    };
+    // An executable has no commit; its path names it instead.
     let base = Base::Found {
-        commit: &label,
+        commit: &old.commit,
+        path: old.commit.is_empty().then_some(diff.old.as_path()),
         comparison: &comparison,
         conditions: known(&old).then_some(&old.conditions),
     };
@@ -181,6 +172,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         // The base record was found under the head's own conditions.
         (Some((commit, _)), Some(comparison)) => Base::Found {
             commit,
+            path: None,
             comparison,
             conditions: Some(&head.conditions),
         },
