@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
-use crate::read::{Analysis, Function, Group, TextSection};
-use crate::{crate_of, record::Record};
+use crate::group::crate_of;
+use crate::read::{Analysis, Function, Group, SizeSource, TextSection};
+use crate::record::Record;
 
 pub(crate) fn group_key(raw: &str) -> String {
     match rustc_demangle::try_demangle(raw) {
@@ -135,9 +136,9 @@ fn argument_end(chars: &[char], open: usize) -> Option<usize> {
 pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, String> {
     let file = object::File::parse(data).map_err(|error| format!("cannot parse: {error}"))?;
     let format = file.format();
-    let wanted = match format {
-        BinaryFormat::MachO => "__text",
-        BinaryFormat::Elf => ".text",
+    let (wanted, size_source) = match format {
+        BinaryFormat::MachO => ("__text", SizeSource::NextSymbol),
+        BinaryFormat::Elf => (".text", SizeSource::SymbolSize),
         other => return Err(format!("unsupported format {other:?}")),
     };
     let section = file
@@ -179,11 +180,12 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, String> {
             symbol.1 = u64::MAX;
         }
     }
-    counted_functions(symbols, wanted, size, end)
+    counted_functions(symbols, wanted, size_source, size, end)
 }
 fn counted_functions(
     mut symbols: Vec<(u64, u64, String, bool)>,
     section: &str,
+    size_source: SizeSource,
     section_bytes: u64,
     end: u64,
 ) -> Result<TextSection, String> {
@@ -217,6 +219,7 @@ fn counted_functions(
     Ok(TextSection {
         name: section.to_owned(),
         bytes: section_bytes,
+        size_source,
         functions,
     })
 }
@@ -241,7 +244,7 @@ pub(crate) fn group(text: TextSection, file_bytes: u64) -> Analysis {
     let mut groups: Vec<Group> = groups
         .into_iter()
         .map(|(key, (copies, bytes))| Group {
-            krate: crate_of(&key),
+            crate_name: crate_of(&key),
             key,
             copies,
             bytes,
@@ -250,6 +253,7 @@ pub(crate) fn group(text: TextSection, file_bytes: u64) -> Analysis {
     groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
     Analysis {
         section: text.name,
+        size_source: Some(text.size_source),
         text_bytes: text.bytes,
         file_bytes,
         counted_bytes: counted_bytes.min(text.bytes),

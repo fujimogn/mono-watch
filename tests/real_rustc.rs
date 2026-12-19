@@ -69,7 +69,8 @@ fn scratch(name: &str) -> std::path::PathBuf {
 fn a_generic_function_used_with_two_types_has_two_copies() {
     let dir = scratch("two-copies");
     let binary = build(&dir, "app", PROGRAM);
-    let analysis = mono_watch::analyze_file(&binary).expect("analyze");
+    let analysis =
+        mono_watch::analyze_file(&binary, &mono_watch::ReadOptions::default()).expect("analyze");
     let widen = analysis
         .groups
         .iter()
@@ -133,7 +134,10 @@ fn records_are_compared_only_under_the_same_build_conditions() {
         stdout.contains("no base (no record for merge-base aaaaaaaaa)"),
         "{stdout}"
     );
-    let base_record = mono_watch::cache_path(&cache, "app", "t", "r", "rustflags=", "aaaaaaaaaaaa");
+    let base_record = mono_watch::Cache::new(&cache).path(
+        &mono_watch::Conditions::new("app", "t", "r", "rustflags="),
+        "aaaaaaaaaaaa",
+    );
     std::fs::write(&base_record, "{").expect("break the base record");
     let (ok, stdout, _) = common(&head, "dddddddddddd", "rustflags=", Some("aaaaaaaaaaaa"));
     assert!(ok);

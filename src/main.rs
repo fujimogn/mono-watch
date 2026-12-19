@@ -8,7 +8,10 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use mono_watch::{Baseline, Record, analyze_file, cache_path, compare, render, write_atomic};
+use mono_watch::{
+    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions, analyze_file,
+    compare, render_text,
+};
 
 const USAGE: &str = "usage: mono-watch [--help] [--version] --binary <path> --name <name> --triple <triple> --rustc <version> \
 --build-conditions <text> --head <commit> --cache-dir <dir> [--base <commit>] [--no-record] \
@@ -139,7 +142,7 @@ fn parse_args(
             .map(|list| {
                 list.split(',')
                     .filter(|c| !c.is_empty())
-                    .map(|c| c.replace('-', "_"))
+                    .map(str::to_owned)
                     .collect()
             })
             .unwrap_or_default(),
@@ -151,51 +154,49 @@ fn parse_args(
     Ok(args)
 }
 
-fn run(args: &Args) -> Result<String, String> {
-    let head = Record {
-        name: args.name.clone(),
-        triple: args.triple.clone(),
-        rustc: args.rustc.clone(),
-        build_conditions: args.build_conditions.clone(),
-        head: args.head.clone(),
-        analysis: analyze_file(&args.binary)?,
-    };
-    let json = head.to_json_string();
+fn run(args: &Args) -> Result<String, Error> {
+    let conditions = Conditions::new(
+        &args.name,
+        &args.triple,
+        &args.rustc,
+        &args.build_conditions,
+    );
+    let analysis = analyze_file(&args.binary, &ReadOptions::default())?;
+    let head = Record::new(conditions, &args.head, analysis);
+    let cache = Cache::new(&args.cache_dir);
     // Writing is a side effect of the report; a failure is noted in it.
     let mut notes = Vec::new();
     if args.record
-        && let Err(reason) = write_atomic(&head.cache_path(&args.cache_dir), &json)
+        && let Err(reason) = cache.store(&head)
     {
-        notes.push(format!("  note: record not saved: {reason}\n"));
+        notes.push(format!("  note: record not saved: {}\n", reason.report()));
     }
     if let Some(path) = &args.json_out
-        && let Err(reason) = write_atomic(path, &json)
+        && let Err(reason) = head.write_to(path)
     {
-        notes.push(format!("  note: JSON not written: {reason}\n"));
+        notes.push(format!("  note: JSON not written: {}\n", reason.report()));
     }
     let loaded = args
         .base
         .as_deref()
-        .map(|commit| (commit, load_base(&head, commit, &args.cache_dir)));
+        .map(|commit| (commit, cache.load(&head.conditions, commit)));
     let comparison = match &loaded {
-        Some((_, Loaded::Found(base))) => Some(compare(&base.analysis, &head.analysis)),
+        Some((_, Lookup::Found(base))) => Some(compare(&base.analysis, &head.analysis)),
         _ => None,
     };
-    let baseline = match (&loaded, &comparison) {
-        (None, _) => Baseline::NoMergeBase,
-        (Some((commit, _)), Some(comparison)) => Baseline::Found { commit, comparison },
-        (Some((commit, Loaded::Unreadable(reason))), None) => {
-            Baseline::Unreadable { commit, reason }
+    let base = match (&loaded, &comparison) {
+        (None, _) => Base::NotGiven,
+        (Some((commit, _)), Some(comparison)) => Base::Found { commit, comparison },
+        (Some((commit, Lookup::Unreadable { error, .. })), None) => {
+            Base::Unreadable { commit, error }
         }
-        (Some((commit, _)), None) => Baseline::Missing { commit },
+        (Some((commit, _)), None) => Base::Missing { commit },
     };
-    let mut report = render(
-        &head,
-        baseline,
-        args.top,
-        args.top_increase,
-        &args.own_crates,
-    );
+    let mut options = RenderOptions::default();
+    options.top = args.top;
+    options.top_increase = args.top_increase;
+    options.own_crates.clone_from(&args.own_crates);
+    let mut report = render_text(&head, base, &options);
     report.extend(notes);
     Ok(report)
 }
@@ -222,38 +223,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("mono-watch: {}: {error}", args.name);
+            eprintln!("mono-watch: {}: {}", args.name, error.report());
             ExitCode::from(2)
         }
-    }
-}
-
-enum Loaded {
-    Missing,
-    Unreadable(String),
-    Found(Record),
-}
-
-/// Reads the base commit's record under the head's conditions.
-fn load_base(head: &Record, commit: &str, cache_dir: &std::path::Path) -> Loaded {
-    let path = cache_path(
-        cache_dir,
-        &head.name,
-        &head.triple,
-        &head.rustc,
-        &head.build_conditions,
-        commit,
-    );
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
-        Err(error) => return Loaded::Unreadable(error.to_string()),
-    };
-    match serde_json::from_str(&text)
-        .map_err(|error| error.to_string())
-        .and_then(|value| Record::from_json(&value))
-    {
-        Ok(record) => Loaded::Found(record),
-        Err(reason) => Loaded::Unreadable(reason),
     }
 }

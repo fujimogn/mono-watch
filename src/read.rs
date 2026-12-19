@@ -2,16 +2,22 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
+use crate::error::{Error, ErrorKind};
 use crate::group::{Keys, crate_of};
 
 /// What one executable contains, grouped by function.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Analysis {
     /// `__text` on Mach-O, `.text` on ELF and PE.
     pub section: String,
+    /// How the function sizes were measured; `None` for an analysis read
+    /// back from a record, which does not keep it.
+    pub size_source: Option<SizeSource>,
     pub text_bytes: u64,
     pub file_bytes: u64,
     /// Sum of the sizes of the counted functions; never above `text_bytes`.
@@ -31,37 +37,78 @@ impl Analysis {
 
 /// All copies of one function after type arguments are removed.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Group {
+    /// The function name without type arguments and without the hash.
     pub key: String,
-    pub krate: String,
+    /// The crate the function belongs to; `core`, `alloc` and `std` are all
+    /// `std`.
+    pub crate_name: String,
     pub copies: u64,
     pub bytes: u64,
 }
 
+/// Where the size of each function comes from. Every size is cut at the
+/// next symbol and the section end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum SizeSource {
+    /// The ELF symbol size (`st_size`).
+    SymbolSize,
+    /// The distance to the next symbol (Mach-O has no sizes; approximate).
+    NextSymbol,
+    /// The procedure length in the PDB of a Windows executable.
+    PdbLength,
+}
+
+impl SizeSource {
+    /// A stable lowercase name: `symbol-size`, `next-symbol` or
+    /// `pdb-length`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SymbolSize => "symbol-size",
+            Self::NextSymbol => "next-symbol",
+            Self::PdbLength => "pdb-length",
+        }
+    }
+}
+
+/// How [`analyze_file`] finds what it reads besides the executable.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ReadOptions {
+    /// The PDB of a Windows executable. Without it the PDB is looked for
+    /// where the executable names it and beside the executable.
+    pub pdb: Option<PathBuf>,
+}
+
 /// The text section of one file and the functions counted in it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TextSection {
+pub(crate) struct TextSection {
     /// `__text` on Mach-O, `.text` on ELF and PE.
     pub name: String,
     pub bytes: u64,
+    pub size_source: SizeSource,
     /// Sorted by address.
     pub functions: Vec<Function>,
 }
 
 /// One function symbol with the size this tool assigns to it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Function {
+pub(crate) struct Function {
     pub name: String,
     pub address: u64,
     pub size: u64,
 }
 
-/// Reads an executable or object file and groups its functions.
+/// Reads an ELF or Mach-O executable or object file and groups its
+/// functions.
 ///
 /// # Errors
-/// Returns a one-line reason when the file cannot be parsed, has no text
+/// When the file cannot be parsed, is not ELF or Mach-O, has no text
 /// section, or has no function symbols (for example after `strip`).
-pub fn analyze(data: &[u8]) -> Result<Analysis, String> {
+pub fn analyze(data: &[u8]) -> Result<Analysis, Error> {
     Ok(group(text_section(data)?, data.len() as u64))
 }
 
@@ -70,55 +117,73 @@ pub fn analyze(data: &[u8]) -> Result<Analysis, String> {
 ///
 /// # Errors
 /// As [`analyze`], and also when the PDB is not the one the executable was
-/// linked with.
-pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, String> {
+/// linked with or lacks the debug information that names the copies.
+pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, Error> {
     Ok(group(pe::text_section(image, pdb)?, image.len() as u64))
 }
 
 /// Reads the executable at `binary` and groups its functions. ELF and Mach-O
 /// carry their function symbols; a Windows executable names the PDB that
-/// does. That path is tried first, then the PDB beside the executable with
-/// the same stem, also with `-` as `_` (the build directory moved); the
-/// first whose GUID matches the executable is used.
+/// does. Unless `options.pdb` gives it, that path is tried first, then the
+/// PDB beside the executable with the same stem, also with `-` as `_` (the
+/// build directory moved); the first whose GUID matches the executable is
+/// used.
 ///
 /// # Errors
-/// As [`analyze_pe`], and when a file cannot be read or the PDB is missing.
-pub fn analyze_file(binary: &std::path::Path) -> Result<Analysis, String> {
-    let read = |path: &std::path::Path| {
-        std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-    };
+/// As [`analyze_pe`], and when a file cannot be read, the PDB is missing, or
+/// a PDB is given for an executable that is not a PE file.
+pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {
+    let read = |path: &Path| std::fs::read(path).map_err(|e| Error::io("read", path, e));
     let data = read(binary)?;
-    let Some(named) = pe_pdb_path(&data)? else {
+    let Some(named) = pe::pdb_path(&data)? else {
+        if let Some(pdb) = &options.pdb {
+            return Err(Error::new(
+                ErrorKind::Pdb,
+                format!(
+                    "a PDB ({}) was given, but {} is not a Windows executable",
+                    pdb.display(),
+                    binary.display()
+                ),
+            ));
+        }
         return analyze(&data);
     };
-    // The named path first, then the ones beside the executable; the first
-    // whose GUID matches is the one the executable was linked with.
+    let candidates = match &options.pdb {
+        Some(pdb) => vec![pdb.clone()],
+        None => pdb_candidates(&named, binary),
+    };
+    // The first whose GUID matches is the one the executable was linked
+    // with.
     let mut stale = None;
-    for path in pdb_candidates(&named, binary) {
+    for path in &candidates {
         if !path.is_file() {
             continue;
         }
-        let pdb = read(&path)?;
+        let pdb = read(path)?;
         if pe::pdb_matches(&data, &pdb)? {
             return analyze_pe(&data, &pdb);
         }
         stale.get_or_insert(path);
     }
-    Err(match stale {
-        Some(path) => format!(
-            "the PDB {} is not the one this executable was linked with",
-            path.display()
-        ),
-        None => format!("cannot find the PDB {named}"),
-    })
+    Err(Error::new(
+        ErrorKind::Pdb,
+        match (stale, &options.pdb) {
+            (Some(path), _) => format!(
+                "the PDB {} is not the one this executable was linked with",
+                path.display()
+            ),
+            (None, Some(path)) => format!("cannot find the PDB {}", path.display()),
+            (None, None) => format!("cannot find the PDB {named}"),
+        },
+    ))
 }
 
 /// Where the PDB of `binary` may be: the path the executable names, the PDB
 /// beside it with the same stem, and that stem with `-` as `_` (Cargo writes
 /// `my-app.exe` beside `my_app.pdb`).
-fn pdb_candidates(named: &str, binary: &std::path::Path) -> Vec<std::path::PathBuf> {
+fn pdb_candidates(named: &str, binary: &Path) -> Vec<PathBuf> {
     let beside = binary.with_extension("pdb");
-    let mut paths = vec![std::path::PathBuf::from(named), beside.clone()];
+    let mut paths = vec![PathBuf::from(named), beside.clone()];
     if let Some(stem) = binary.file_stem().and_then(|stem| stem.to_str())
         && stem.contains('-')
     {
@@ -127,13 +192,9 @@ fn pdb_candidates(named: &str, binary: &std::path::Path) -> Vec<std::path::PathB
     paths
 }
 
-/// The PDB path that a PE executable names in its CodeView record, or `None`
-/// when `data` is not a PE executable.
-///
-/// # Errors
-/// Returns a one-line reason when `data` is a PE executable without a
-/// readable CodeView record (built without debug information).
-pub fn pe_pdb_path(data: &[u8]) -> Result<Option<String>, String> {
+/// The PDB path a PE executable names, or `None` for any other file.
+#[cfg(test)]
+pub(crate) fn pe_pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
     pe::pdb_path(data)
 }
 
@@ -141,6 +202,7 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
     let TextSection {
         name: section,
         bytes: text_bytes,
+        size_source,
         functions,
     } = text;
     // The order comes from the sort below (size, then key), so a hash map
@@ -161,7 +223,7 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
     let mut groups: Vec<Group> = groups
         .into_iter()
         .map(|(key, (copies, bytes))| Group {
-            krate: crate_of(&key),
+            crate_name: crate_of(&key),
             key,
             copies,
             bytes,
@@ -170,6 +232,7 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
     groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
     Analysis {
         section,
+        size_source: Some(size_source),
         text_bytes,
         file_bytes,
         counted_bytes: counted_bytes.min(text_bytes),
@@ -186,13 +249,19 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
 ///
 /// # Errors
 /// See [`analyze`].
-pub fn text_section(data: &[u8]) -> Result<TextSection, String> {
-    let file = object::File::parse(data).map_err(|error| format!("cannot parse: {error}"))?;
+pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, Error> {
+    let file = object::File::parse(data)
+        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))?;
     let format = file.format();
-    let wanted = match format {
-        BinaryFormat::MachO => "__text",
-        BinaryFormat::Elf => ".text",
-        other => return Err(format!("unsupported format {other:?}")),
+    let (wanted, size_source) = match format {
+        BinaryFormat::MachO => ("__text", SizeSource::NextSymbol),
+        BinaryFormat::Elf => (".text", SizeSource::SymbolSize),
+        other => {
+            return Err(Error::new(
+                ErrorKind::UnsupportedFormat,
+                format!("unsupported format {other:?}"),
+            ));
+        }
     };
     let section = file
         .sections()
@@ -200,11 +269,14 @@ pub fn text_section(data: &[u8]) -> Result<TextSection, String> {
             s.name() == Ok(wanted)
                 && (format != BinaryFormat::MachO || s.segment_name() == Ok(Some("__TEXT")))
         })
-        .ok_or_else(|| format!("no {wanted} section"))?;
+        .ok_or_else(|| Error::new(ErrorKind::NoTextSection, format!("no {wanted} section")))?;
     let (index, start, size) = (section.index(), section.address(), section.size());
-    let end = start
-        .checked_add(size)
-        .ok_or_else(|| format!("{wanted} section runs past the end of the address space"))?;
+    let end = start.checked_add(size).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Parse,
+            format!("{wanted} section runs past the end of the address space"),
+        )
+    })?;
 
     let mut symbols: Vec<(u64, u64, Cow<'_, str>, bool)> = Vec::new();
     for symbol in file.symbols() {
@@ -244,7 +316,7 @@ pub fn text_section(data: &[u8]) -> Result<TextSection, String> {
             symbol.1 = u64::MAX;
         }
     }
-    counted_functions(symbols, wanted, size, end)
+    counted_functions(symbols, wanted, size_source, size, end)
 }
 
 /// Turns the symbols of one section, as `(address, size, name, function)`,
@@ -253,9 +325,10 @@ pub fn text_section(data: &[u8]) -> Result<TextSection, String> {
 fn counted_functions(
     mut symbols: Vec<(u64, u64, Cow<'_, str>, bool)>,
     section: &str,
+    size_source: SizeSource,
     section_bytes: u64,
     end: u64,
-) -> Result<TextSection, String> {
+) -> Result<TextSection, Error> {
     // Functions first at one address so an alias label does not hide them.
     symbols.sort_by(|a, b| a.0.cmp(&b.0).then(b.3.cmp(&a.3)).then(a.2.cmp(&b.2)));
     symbols.dedup_by_key(|s| s.0);
@@ -281,13 +354,15 @@ fn counted_functions(
         });
     }
     if functions.is_empty() {
-        return Err(format!(
-            "no function symbols in {section} (stripped executable?)"
+        return Err(Error::new(
+            ErrorKind::NoFunctionSymbols,
+            format!("no function symbols in {section} (stripped executable?)"),
         ));
     }
     Ok(TextSection {
         name: section.to_owned(),
         bytes: section_bytes,
+        size_source,
         functions,
     })
 }

@@ -6,6 +6,7 @@ use crate::read::Analysis;
 
 /// How one group changed. A group missing on one side has zero copies there.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Change {
     pub key: String,
     pub before_copies: u64,
@@ -19,6 +20,42 @@ impl Change {
     pub fn delta(&self) -> i64 {
         signed(self.after_bytes) - signed(self.before_bytes)
     }
+
+    /// Whether the group is new, removed or changed.
+    #[must_use]
+    pub fn status(&self) -> ChangeStatus {
+        if self.before_copies == 0 {
+            ChangeStatus::New
+        } else if self.after_copies == 0 {
+            ChangeStatus::Removed
+        } else {
+            ChangeStatus::Changed
+        }
+    }
+}
+
+/// See [`Change::status`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ChangeStatus {
+    /// No copy in the base.
+    New,
+    /// No copy any more.
+    Removed,
+    /// Copies on both sides, with another count or size.
+    Changed,
+}
+
+impl ChangeStatus {
+    /// A stable lowercase name: `new`, `removed` or `changed`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Removed => "removed",
+            Self::Changed => "changed",
+        }
+    }
 }
 
 /// The text section difference split into groups and the unattributed rest.
@@ -26,6 +63,7 @@ impl Change {
 /// The sum of every change's delta plus `unattributed_delta` equals
 /// `text_delta`.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Comparison {
     pub text_before: u64,
     pub text_after: u64,
@@ -41,6 +79,7 @@ impl Comparison {
     }
 }
 
+/// Compares two analyses group by group.
 #[must_use]
 pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {
     let mut groups: BTreeMap<&str, Change> = BTreeMap::new();

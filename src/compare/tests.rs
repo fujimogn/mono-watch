@@ -6,7 +6,7 @@ fn analysis(text: u64, groups: &[(&str, u64, u64)]) -> Analysis {
         .iter()
         .map(|&(key, copies, bytes)| Group {
             key: key.to_owned(),
-            krate: "a".to_owned(),
+            crate_name: "a".to_owned(),
             copies,
             bytes,
         })
@@ -14,6 +14,7 @@ fn analysis(text: u64, groups: &[(&str, u64, u64)]) -> Analysis {
     let counted_bytes = groups.iter().map(|g| g.bytes).sum();
     Analysis {
         section: ".text".to_owned(),
+        size_source: None,
         text_bytes: text,
         file_bytes: text * 2,
         counted_bytes,
@@ -74,5 +75,26 @@ fn group_deltas_and_unattributed_add_up_to_the_text_delta() {
     assert_eq!(
         groups + comparison.unattributed_delta,
         comparison.text_delta()
+    );
+}
+
+#[test]
+fn each_change_says_whether_it_is_new_removed_or_changed() {
+    use super::ChangeStatus;
+    let base = analysis(1_000, &[("a::kept", 1, 100), ("a::gone", 1, 50)]);
+    let head = analysis(1_000, &[("a::kept", 2, 200), ("a::new", 1, 80)]);
+    let comparison = compare(&base, &head);
+    let statuses: Vec<(&str, ChangeStatus, &str)> = comparison
+        .changes
+        .iter()
+        .map(|c| (c.key.as_str(), c.status(), c.status().as_str()))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("a::kept", ChangeStatus::Changed, "changed"),
+            ("a::new", ChangeStatus::New, "new"),
+            ("a::gone", ChangeStatus::Removed, "removed"),
+        ]
     );
 }

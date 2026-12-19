@@ -75,10 +75,15 @@ fn macho_sizes_run_to_the_next_symbol_and_labels_are_not_counted() {
 fn stripped_files_give_a_reason() {
     let data = elf(64, &[(b"table", 0, 8, false, false)]);
     let error = analyze(&data).expect_err("no functions");
-    assert!(error.contains("no function symbols"), "{error}");
+    assert!(
+        error.kind() == crate::ErrorKind::NoFunctionSymbols,
+        "{error}"
+    );
+    assert!(error.to_string().contains("no function symbols"), "{error}");
     assert!(
         analyze(b"not an object")
             .expect_err("garbage")
+            .to_string()
             .starts_with("cannot parse")
     );
 }
@@ -138,7 +143,7 @@ fn a_section_that_wraps_the_address_space_is_an_error_not_a_panic() {
     let mut data = elf(64, &[(V0_MAIN.as_bytes(), 0, 8, true, true)]);
     patch_elf_text(&mut data, u64::MAX - 8, 64);
     let error = analyze(&data).expect_err("wrapping section");
-    assert!(error.contains(".text"), "{error}");
+    assert!(error.to_string().contains(".text"), "{error}");
 }
 
 #[test]
@@ -223,4 +228,73 @@ fn a_name_that_is_not_utf8_is_kept_with_the_bad_bytes_replaced() {
             (V0_MAIN.to_owned(), 192)
         ]
     );
+}
+
+#[test]
+fn each_format_names_where_its_sizes_come_from() {
+    let symbols: &[Sym] = &[(V0_MAIN.as_bytes(), 0, 16, true, true)];
+    assert_eq!(
+        analyze(&elf(64, symbols)).expect("elf").size_source,
+        Some(super::SizeSource::SymbolSize)
+    );
+    assert_eq!(
+        analyze(&macho(64, symbols)).expect("macho").size_source,
+        Some(super::SizeSource::NextSymbol)
+    );
+}
+
+/// `Display` is the error's own step; the cause is its source, and
+/// `report` joins them in the 0.1 wording.
+#[test]
+fn errors_keep_the_cause_as_their_source() {
+    use crate::ErrorKind;
+    let error = analyze(b"not an object").expect_err("garbage");
+    assert_eq!(error.kind(), ErrorKind::Parse);
+    assert_eq!(error.to_string(), "cannot parse");
+    let source = std::error::Error::source(&error).expect("the parser's error");
+    assert_eq!(error.report(), format!("cannot parse: {source}"));
+
+    let path = std::path::Path::new("no/such/app");
+    let error = super::analyze_file(path, &super::ReadOptions::default()).expect_err("missing");
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.path(), Some(path));
+    assert_eq!(error.to_string(), format!("cannot read {}", path.display()));
+    let io = std::error::Error::source(&error)
+        .and_then(|s| s.downcast_ref::<std::io::Error>())
+        .expect("an io::Error");
+    assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+    assert!(
+        error
+            .report()
+            .starts_with(&format!("cannot read {}: ", path.display()))
+    );
+
+    let error = analyze(&elf(64, &[(b"table", 0, 8, false, false)])).expect_err("stripped");
+    assert_eq!(error.kind(), ErrorKind::NoFunctionSymbols);
+    assert!(std::error::Error::source(&error).is_none());
+    assert_eq!(
+        error.report(),
+        "no function symbols in .text (stripped executable?)"
+    );
+}
+
+#[test]
+fn a_pdb_given_for_an_executable_that_is_not_pe_is_refused() {
+    let dir = std::env::temp_dir().join(format!("mono-watch-pdb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let binary = dir.join("app");
+    std::fs::write(&binary, elf(64, &[(V0_MAIN.as_bytes(), 0, 16, true, true)])).expect("write");
+    let mut options = super::ReadOptions::default();
+    assert!(super::analyze_file(&binary, &options).is_ok());
+    options.pdb = Some(dir.join("app.pdb"));
+    let error = super::analyze_file(&binary, &options).expect_err("not PE");
+    assert_eq!(error.kind(), crate::ErrorKind::Pdb, "{error:?}");
+    assert!(
+        error.to_string().contains("is not a Windows executable"),
+        "{error}"
+    );
+    let missing = super::analyze_file(&dir.join("missing"), &super::ReadOptions::default())
+        .expect_err("missing");
+    assert_eq!(missing.kind(), crate::ErrorKind::Io, "{missing:?}");
+    std::fs::remove_dir_all(&dir).expect("clean up");
 }
