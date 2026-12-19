@@ -11,8 +11,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions, analyze_file,
-    compare, render_json, render_text,
+    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, analyze_file, compare,
+    render_json, render_text,
 };
 
 mod cli;
@@ -56,14 +56,6 @@ fn main() -> ExitCode {
 /// and the one-line reason.
 type Failure = (String, String);
 
-fn render_options(display: &Display) -> RenderOptions {
-    let mut options = RenderOptions::default();
-    options.top = display.top;
-    options.top_increase = display.top_increase;
-    options.own_crates.clone_from(&display.own_crates);
-    options
-}
-
 /// Whether the record came with conditions (`track`), not from an
 /// executable read without them.
 fn known(record: &Record) -> bool {
@@ -72,10 +64,9 @@ fn known(record: &Record) -> bool {
 
 /// The report in the asked format.
 fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
-    let options = render_options(display);
     match display.format {
-        Format::Text => render_text(head, base, &options),
-        Format::Json => render_json(head, base, &options),
+        Format::Text => render_text(head, base, &display.options),
+        Format::Json => render_json(head, base, &display.options),
     }
 }
 

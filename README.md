@@ -24,7 +24,7 @@ watches one executable of your own project.
 Most copies are cheap and wanted; some grow quietly until one function
 exists in hundreds of versions. mono-watch counts every copy that has a
 symbol, sums its bytes per group, and splits the text section into your own
-crates, dependencies, `std`, and bytes that belong to no function.
+crates, other crates, `std`, and bytes that belong to no function.
 
 ![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-light.svg#gh-light-mode-only)
 ![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-dark.svg#gh-dark-mode-only)
@@ -70,7 +70,7 @@ macOS) and run with `--own-crates app --top 11`:
 mono-watch: example (aarch64-apple-darwin, rustc 1.100.1)
   base: none
   __text 249,768 B  file 532,152 B  in functions 100.0%
-  breakdown: own 3,080 B  deps 71,516 B  std 175,172 B  unattributed 0 B
+  breakdown: own 3,080 B  other 71,516 B  std 175,172 B  unattributed 0 B
   top 11 duplicated (2+ copies, by total size)
        total B  copies   share  name
         11,068       6    4.4%  core::cell::once::OnceCell::try_init

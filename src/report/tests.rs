@@ -72,7 +72,7 @@ fn report_without_base_shows_absolute_values_only() {
 }
 
 #[test]
-fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
+fn breakdown_splits_own_other_and_std_and_adds_up() {
     let mut head = record(
         "c",
         1_000,
@@ -81,28 +81,23 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
     for group in &mut head.analysis.groups {
         group.crate_name = crate::group::crate_of(&group.key);
     }
-    let split = breakdown(&head.analysis, &["mine".to_owned()]);
+    let split = breakdown(&head.analysis, &["mine".to_owned()], &[]);
     assert_eq!(
-        (
-            split.own,
-            split.dependencies,
-            split.standard,
-            split.unattributed
-        ),
+        (split.own, split.other, split.std, split.unattributed),
         (300, 200, 100, 400)
     );
     assert_eq!(
-        split.own + split.dependencies + split.standard + split.unattributed,
+        split.own + split.other + split.std + split.unattributed,
         1_000
     );
     let text = render_text(&head, Base::NotGiven, &options(&["mine".to_owned()]));
     assert!(
-        text.contains("breakdown: own 300 B  deps 200 B  std 100 B  unattributed 400 B"),
+        text.contains("breakdown: own 300 B  other 200 B  std 100 B  unattributed 400 B"),
         "{text}"
     );
     let unknown = render_text(&head, Base::NotGiven, &options(&[]));
     assert!(
-        unknown.contains("own (not given, counted as deps)  deps 500 B"),
+        unknown.contains("own (not given, counted as other)  other 500 B"),
         "{unknown}"
     );
 }
@@ -393,10 +388,13 @@ fn own_crates_read_dashes_as_underscores() {
     for group in &mut head.analysis.groups {
         group.crate_name = crate::group::crate_of(&group.key);
     }
-    let split = breakdown(&head.analysis, &["my-app".to_owned()]);
-    assert_eq!((split.own, split.dependencies), (300, 200));
-    assert_eq!(breakdown(&head.analysis, &["my_app".to_owned()]), split);
-    assert_eq!(breakdown(&head.analysis, &["my-ap".to_owned()]).own, 0);
+    let split = breakdown(&head.analysis, &["my-app".to_owned()], &[]);
+    assert_eq!((split.own, split.other), (300, 200));
+    assert_eq!(
+        breakdown(&head.analysis, &["my_app".to_owned()], &[]),
+        split
+    );
+    assert_eq!(breakdown(&head.analysis, &["my-ap".to_owned()], &[]).own, 0);
 }
 
 fn found_with<'a>(
@@ -469,4 +467,155 @@ fn a_base_under_other_conditions_is_compared_and_the_differences_named() {
     let none = json(&head, Base::NotGiven, &options);
     assert!(none["base"]["conditions"].is_null());
     assert!(none["base"]["conditions_differ"].is_null());
+}
+
+fn crates(head: &mut Record) {
+    for group in &mut head.analysis.groups {
+        group.crate_name = crate::group::crate_of(&group.key);
+    }
+}
+
+/// `--std-crates` moves a crate the standard library brings along from
+/// other to std, in the breakdown and in each row's class.
+#[test]
+fn std_crates_count_as_std() {
+    let mut head = record(
+        "c",
+        1_000,
+        &[
+            ("app::f", 2, 300),
+            ("rustc_demangle::v0::p", 2, 200),
+            ("core::h", 3, 100),
+        ],
+    );
+    crates(&mut head);
+    let own = ["app".to_owned()];
+    let before = breakdown(&head.analysis, &own, &[]);
+    assert_eq!((before.own, before.std, before.other), (300, 100, 200));
+    let after = breakdown(&head.analysis, &own, &["rustc-demangle".to_owned()]);
+    assert_eq!((after.own, after.std, after.other), (300, 300, 0));
+    let mut options = options(&own);
+    options.std_crates = vec!["rustc_demangle".to_owned()];
+    let value = json(&head, Base::NotGiven, &options);
+    assert_eq!(value["breakdown"]["std"], 300);
+    let demangle = value["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["crate"] == "rustc_demangle")
+        .unwrap();
+    assert_eq!(demangle["class"], "std");
+}
+
+/// Filtering lists fewer rows but never changes a total, says how it
+/// filtered, and selecting everything is the same as not filtering.
+#[test]
+fn scope_and_filter_narrow_the_rows_and_not_the_totals() {
+    let mut base = record(
+        "c",
+        2_000,
+        &[("app::f", 2, 300), ("dep::g", 2, 200), ("core::h", 2, 100)],
+    );
+    let mut head = record(
+        "c",
+        2_400,
+        &[
+            ("app::f", 3, 450),
+            ("app::k", 2, 150),
+            ("dep::g", 3, 300),
+            ("core::h", 3, 150),
+        ],
+    );
+    crates(&mut base);
+    crates(&mut head);
+    let comparison = compare(&base.analysis, &head.analysis);
+    let found = Base::Found {
+        commit: "feedfacecafe",
+        comparison: &comparison,
+        conditions: Some(&head.conditions),
+    };
+    let plain = options(&["app".to_owned()]);
+    let rows = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| {
+                l.ends_with("::f")
+                    || l.ends_with("::k")
+                    || l.ends_with("::g")
+                    || l.ends_with("::h")
+                    || l.contains("→")
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    let all_text = render_text(&head, found, &plain);
+    assert!(!all_text.contains("filtered:"), "{all_text}");
+
+    // Every class selected, no filter: the same report.
+    let mut every = plain.clone();
+    every.scope = crate::Scope::default();
+    assert_eq!(render_text(&head, found, &every), all_text);
+    assert_eq!(
+        super::render_json(&head, found, &every),
+        super::render_json(&head, found, &plain)
+    );
+
+    let mut own = plain.clone();
+    own.scope = crate::Scope::none();
+    own.scope.own = true;
+    let text = render_text(&head, found, &own);
+    assert!(
+        text.contains("  filtered: --scope own  (2 of 4 groups)\n"),
+        "{text}"
+    );
+    for row in rows(&text) {
+        assert!(row.contains("app::"), "{row}");
+        assert!(
+            rows(&all_text).contains(&row),
+            "a filtered row is a row of the whole: {row}"
+        );
+    }
+    // The totals do not move.
+    for line in [
+        "__text 2,400 B",
+        "breakdown: own 600 B  other 300 B  std 150 B",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+
+    let mut matched = plain.clone();
+    matched.set_filter("::[gh]$").expect("valid");
+    let text = render_text(&head, found, &matched);
+    assert!(
+        text.contains("  filtered: --filter '::[gh]$'  (2 of 4 groups)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("app::f"), "{text}");
+    assert!(text.contains("dep::g"), "{text}");
+
+    let value = json(&head, found, &matched);
+    assert_eq!(value["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(value["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(value["filter"]["regex"], "::[gh]$");
+    assert_eq!(
+        value["filter"]["scope"],
+        serde_json::json!(["own", "std", "other"])
+    );
+    assert_eq!(
+        (
+            value["filter"]["shown"].as_u64(),
+            value["filter"]["total"].as_u64()
+        ),
+        (Some(2), Some(4))
+    );
+    assert_eq!(value["breakdown"]["own"], 600);
+    assert_eq!(value["base"]["text_delta"], 400);
+    let whole = json(&head, found, &plain);
+    assert!(whole["filter"]["regex"].is_null());
+    assert_eq!(whole["filter"]["shown"], 4);
+
+    let mut bad = plain.clone();
+    let error = bad.set_filter("(").expect_err("invalid");
+    assert_eq!(error.kind(), crate::ErrorKind::InvalidFilter);
+    assert!(std::error::Error::source(&error).is_some());
+    assert_eq!(bad.filter(), None);
 }
