@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
-use crate::error::{Error, IoOperation};
+use crate::error::{Error, ErrorKind};
 use crate::group::{Keys, crate_of};
 
 /// What one executable contains, grouped by function.
@@ -43,7 +43,7 @@ pub struct Group {
     pub key: String,
     /// The crate the function belongs to; `core`, `alloc` and `std` are all
     /// `std`.
-    pub krate: String,
+    pub crate_name: String,
     pub copies: u64,
     pub bytes: u64,
 }
@@ -62,7 +62,7 @@ pub enum SizeSource {
 }
 
 impl SizeSource {
-    /// The name used in the report JSON: `symbol-size`, `next-symbol` or
+    /// A stable lowercase name: `symbol-size`, `next-symbol` or
     /// `pdb-length`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -133,15 +133,18 @@ pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, Error> {
 /// As [`analyze_pe`], and when a file cannot be read, the PDB is missing, or
 /// a PDB is given for an executable that is not a PE file.
 pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {
-    let read = |path: &Path| std::fs::read(path).map_err(|e| Error::io(IoOperation::Read, path, e));
+    let read = |path: &Path| std::fs::read(path).map_err(|e| Error::io("read", path, e));
     let data = read(binary)?;
     let Some(named) = pe::pdb_path(&data)? else {
         if let Some(pdb) = &options.pdb {
-            return Err(Error::Pdb(format!(
-                "a PDB ({}) was given, but {} is not a Windows executable",
-                pdb.display(),
-                binary.display()
-            )));
+            return Err(Error::new(
+                ErrorKind::Pdb,
+                format!(
+                    "a PDB ({}) was given, but {} is not a Windows executable",
+                    pdb.display(),
+                    binary.display()
+                ),
+            ));
         }
         return analyze(&data);
     };
@@ -162,14 +165,17 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
         }
         stale.get_or_insert(path);
     }
-    Err(Error::Pdb(match (stale, &options.pdb) {
-        (Some(path), _) => format!(
-            "the PDB {} is not the one this executable was linked with",
-            path.display()
-        ),
-        (None, Some(path)) => format!("cannot find the PDB {}", path.display()),
-        (None, None) => format!("cannot find the PDB {named}"),
-    }))
+    Err(Error::new(
+        ErrorKind::Pdb,
+        match (stale, &options.pdb) {
+            (Some(path), _) => format!(
+                "the PDB {} is not the one this executable was linked with",
+                path.display()
+            ),
+            (None, Some(path)) => format!("cannot find the PDB {}", path.display()),
+            (None, None) => format!("cannot find the PDB {named}"),
+        },
+    ))
 }
 
 /// Where the PDB of `binary` may be: the path the executable names, the PDB
@@ -217,7 +223,7 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
     let mut groups: Vec<Group> = groups
         .into_iter()
         .map(|(key, (copies, bytes))| Group {
-            krate: crate_of(&key),
+            crate_name: crate_of(&key),
             key,
             copies,
             bytes,
@@ -245,12 +251,17 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
 /// See [`analyze`].
 pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, Error> {
     let file = object::File::parse(data)
-        .map_err(|error| Error::Parse(format!("cannot parse: {error}")))?;
+        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))?;
     let format = file.format();
     let (wanted, size_source) = match format {
         BinaryFormat::MachO => ("__text", SizeSource::NextSymbol),
         BinaryFormat::Elf => (".text", SizeSource::SymbolSize),
-        other => return Err(Error::UnsupportedFormat(format!("{other:?}"))),
+        other => {
+            return Err(Error::new(
+                ErrorKind::UnsupportedFormat,
+                format!("unsupported format {other:?}"),
+            ));
+        }
     };
     let section = file
         .sections()
@@ -258,12 +269,13 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, Error> {
             s.name() == Ok(wanted)
                 && (format != BinaryFormat::MachO || s.segment_name() == Ok(Some("__TEXT")))
         })
-        .ok_or_else(|| Error::NoTextSection(wanted.to_owned()))?;
+        .ok_or_else(|| Error::new(ErrorKind::NoTextSection, format!("no {wanted} section")))?;
     let (index, start, size) = (section.index(), section.address(), section.size());
     let end = start.checked_add(size).ok_or_else(|| {
-        Error::Parse(format!(
-            "{wanted} section runs past the end of the address space"
-        ))
+        Error::new(
+            ErrorKind::Parse,
+            format!("{wanted} section runs past the end of the address space"),
+        )
     })?;
 
     let mut symbols: Vec<(u64, u64, Cow<'_, str>, bool)> = Vec::new();
@@ -342,7 +354,10 @@ fn counted_functions(
         });
     }
     if functions.is_empty() {
-        return Err(Error::NoFunctionSymbols(section.to_owned()));
+        return Err(Error::new(
+            ErrorKind::NoFunctionSymbols,
+            format!("no function symbols in {section} (stripped executable?)"),
+        ));
     }
     Ok(TextSection {
         name: section.to_owned(),

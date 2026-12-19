@@ -11,8 +11,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Conditions, Error, IoOperation, Lookup, ReadOptions, Record, RenderOptions,
-    analyze_file, compare, render_text,
+    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions, analyze_file,
+    compare, render_text,
 };
 
 mod cli;
@@ -45,16 +45,16 @@ fn main() -> ExitCode {
             print!("{report}");
             ExitCode::SUCCESS
         }
-        Err((what, error)) => {
-            eprintln!("mono-watch: {what}: {error}");
+        Err((what, reason)) => {
+            eprintln!("mono-watch: {what}: {reason}");
             ExitCode::from(2)
         }
     }
 }
 
-/// An error with what it is about: the file, or the name of a tracked
-/// executable.
-type Failure = (String, Error);
+/// What an error is about (the file, or the name of a tracked executable)
+/// and the one-line reason.
+type Failure = (String, String);
 
 fn render_options(display: &Display) -> RenderOptions {
     let mut options = RenderOptions::default();
@@ -72,7 +72,7 @@ fn read_options(pdb: Option<&Path>) -> ReadOptions {
 
 /// An executable as a record without conditions, named by its file name.
 fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
-    let analysis = analyze_file(path, &read_options(pdb)).map_err(|e| failure(path, e))?;
+    let analysis = analyze_file(path, &read_options(pdb)).map_err(|e| failure(path, &e))?;
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -84,20 +84,18 @@ fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
     ))
 }
 
-fn failure(path: &Path, error: Error) -> Failure {
-    (path.display().to_string(), error)
+fn failure(path: &Path, error: &Error) -> Failure {
+    (path.display().to_string(), error.report())
 }
 
 /// A record JSON (its first byte that is not white space is `{`) or an
 /// executable.
 fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
-    let io = |source| {
-        let error = Error::Io {
-            operation: IoOperation::Read,
-            path: path.to_owned(),
-            source,
-        };
-        failure(path, error)
+    let io = |error: std::io::Error| {
+        (
+            path.display().to_string(),
+            format!("cannot read {}: {error}", path.display()),
+        )
     };
     let mut head = [0u8; 64];
     let mut file = std::fs::File::open(path).map_err(io)?;
@@ -110,14 +108,14 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failu
         return executable(path, pdb);
     }
     let text = std::fs::read_to_string(path).map_err(io)?;
-    Record::from_json_str(&text).map_err(|e| failure(path, e))
+    Record::from_json_str(&text).map_err(|e| failure(path, &e))
 }
 
 fn run_show(show: &Show) -> Result<String, Failure> {
     let head = executable(&show.file, show.pdb.as_deref())?;
     Ok(render_text(
         &head,
-        Base::None,
+        Base::NotGiven,
         &render_options(&show.display),
     ))
 }
@@ -141,7 +139,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         &track.build_conditions,
     );
     let analysis = analyze_file(&track.file, &read_options(track.pdb.as_deref()))
-        .map_err(|e| (track.name.clone(), e))?;
+        .map_err(|e| (track.name.clone(), e.report()))?;
     let head = Record::new(conditions, &track.commit, analysis);
     let cache = Cache::new(&track.cache_dir);
     // Writing is a side effect of the report; a failure is noted in it.
@@ -149,12 +147,12 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     if track.record
         && let Err(reason) = cache.store(&head)
     {
-        notes.push(format!("  note: record not saved: {reason}\n"));
+        notes.push(format!("  note: record not saved: {}\n", reason.report()));
     }
     if let Some(path) = &track.record_out
         && let Err(reason) = head.write_to(path)
     {
-        notes.push(format!("  note: record not written: {reason}\n"));
+        notes.push(format!("  note: record not written: {}\n", reason.report()));
     }
     let loaded = track
         .base
@@ -165,9 +163,11 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         _ => None,
     };
     let base = match (&loaded, &comparison) {
-        (None, _) => Base::None,
+        (None, _) => Base::NotGiven,
         (Some((commit, _)), Some(comparison)) => Base::Found { commit, comparison },
-        (Some((commit, Lookup::Unreadable(error))), None) => Base::Unreadable { commit, error },
+        (Some((commit, Lookup::Unreadable { error, .. })), None) => {
+            Base::Unreadable { commit, error }
+        }
         (Some((commit, _)), None) => Base::Missing { commit },
     };
     let mut report = render_text(&head, base, &render_options(&track.display));

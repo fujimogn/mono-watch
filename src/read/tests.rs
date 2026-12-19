@@ -76,7 +76,7 @@ fn stripped_files_give_a_reason() {
     let data = elf(64, &[(b"table", 0, 8, false, false)]);
     let error = analyze(&data).expect_err("no functions");
     assert!(
-        matches!(error, crate::Error::NoFunctionSymbols(_)),
+        error.kind() == crate::ErrorKind::NoFunctionSymbols,
         "{error}"
     );
     assert!(error.to_string().contains("no function symbols"), "{error}");
@@ -243,31 +243,39 @@ fn each_format_names_where_its_sizes_come_from() {
     );
 }
 
+/// `Display` is the error's own step; the cause is its source, and
+/// `report` joins them in the 0.1 wording.
 #[test]
-fn errors_keep_the_0_1_wording() {
-    use crate::Error;
-    let cases: [(Error, &str); 4] = [
-        (Error::NoTextSection(".text".to_owned()), "no .text section"),
-        (
-            Error::NoFunctionSymbols("__text".to_owned()),
-            "no function symbols in __text (stripped executable?)",
-        ),
-        (
-            Error::UnsupportedFormat("Wasm".to_owned()),
-            "unsupported format Wasm",
-        ),
-        (
-            Error::Io {
-                operation: crate::IoOperation::Read,
-                path: "app".into(),
-                source: std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
-            },
-            "cannot read app: gone",
-        ),
-    ];
-    for (error, text) in cases {
-        assert_eq!(error.to_string(), text);
-    }
+fn errors_keep_the_cause_as_their_source() {
+    use crate::ErrorKind;
+    let error = analyze(b"not an object").expect_err("garbage");
+    assert_eq!(error.kind(), ErrorKind::Parse);
+    assert_eq!(error.to_string(), "cannot parse");
+    let source = std::error::Error::source(&error).expect("the parser's error");
+    assert_eq!(error.report(), format!("cannot parse: {source}"));
+
+    let path = std::path::Path::new("no/such/app");
+    let error = super::analyze_file(path, &super::ReadOptions::default()).expect_err("missing");
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.path(), Some(path));
+    assert_eq!(error.to_string(), format!("cannot read {}", path.display()));
+    let io = std::error::Error::source(&error)
+        .and_then(|s| s.downcast_ref::<std::io::Error>())
+        .expect("an io::Error");
+    assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+    assert!(
+        error
+            .report()
+            .starts_with(&format!("cannot read {}: ", path.display()))
+    );
+
+    let error = analyze(&elf(64, &[(b"table", 0, 8, false, false)])).expect_err("stripped");
+    assert_eq!(error.kind(), ErrorKind::NoFunctionSymbols);
+    assert!(std::error::Error::source(&error).is_none());
+    assert_eq!(
+        error.report(),
+        "no function symbols in .text (stripped executable?)"
+    );
 }
 
 #[test]
@@ -280,13 +288,13 @@ fn a_pdb_given_for_an_executable_that_is_not_pe_is_refused() {
     assert!(super::analyze_file(&binary, &options).is_ok());
     options.pdb = Some(dir.join("app.pdb"));
     let error = super::analyze_file(&binary, &options).expect_err("not PE");
-    assert!(matches!(error, crate::Error::Pdb(_)), "{error:?}");
+    assert_eq!(error.kind(), crate::ErrorKind::Pdb, "{error:?}");
     assert!(
         error.to_string().contains("is not a Windows executable"),
         "{error}"
     );
     let missing = super::analyze_file(&dir.join("missing"), &super::ReadOptions::default())
         .expect_err("missing");
-    assert!(matches!(missing, crate::Error::Io { .. }), "{missing:?}");
+    assert_eq!(missing.kind(), crate::ErrorKind::Io, "{missing:?}");
     std::fs::remove_dir_all(&dir).expect("clean up");
 }

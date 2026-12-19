@@ -8,7 +8,7 @@ use object::{BinaryFormat, Object, ObjectSection};
 use pdb2::FallibleIterator;
 
 use super::{SizeSource, TextSection, counted_functions};
-use crate::error::Error;
+use crate::error::{Error, ErrorKind};
 
 const TEXT: &str = ".text";
 
@@ -25,9 +25,14 @@ pub(super) fn pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
 
 fn codeview<'a>(file: &'a object::File<'a>) -> Result<object::CodeView<'a>, Error> {
     file.pdb_info()
-        .map_err(|error| Error::Pdb(format!("cannot read the CodeView record: {error}")))?
+        .map_err(|error| {
+            Error::new(ErrorKind::Pdb, "cannot read the CodeView record").with_source(error)
+        })?
         .ok_or_else(|| {
-            Error::Pdb("no PDB named in the executable (built without debug info?)".to_owned())
+            Error::new(
+                ErrorKind::Pdb,
+                "no PDB named in the executable (built without debug info?)",
+            )
         })
 }
 
@@ -42,11 +47,12 @@ pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, Error> {
 }
 
 fn pdb_error(error: pdb2::Error) -> Error {
-    Error::Pdb(format!("cannot read the PDB: {error}"))
+    Error::new(ErrorKind::Pdb, "cannot read the PDB").with_source(error)
 }
 
 fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
-    object::File::parse(image).map_err(|error| Error::Parse(format!("cannot parse: {error}")))
+    object::File::parse(image)
+        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))
 }
 
 /// Lists the counted functions of the `.text` section. Each PDB procedure
@@ -58,32 +64,36 @@ fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
 pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Error> {
     let file = parse(image)?;
     if file.format() != BinaryFormat::Pe {
-        return Err(Error::Parse(format!(
-            "not a PE executable: {:?}",
-            file.format()
-        )));
+        return Err(Error::new(
+            ErrorKind::Parse,
+            format!("not a PE executable: {:?}", file.format()),
+        ));
     }
     let codeview = codeview(&file)?;
     let section = file
         .sections()
         .find(|s| s.name() == Ok(TEXT))
-        .ok_or_else(|| Error::NoTextSection(TEXT.to_owned()))?;
+        .ok_or_else(|| Error::new(ErrorKind::NoTextSection, format!("no {TEXT} section")))?;
     let base = file.relative_address_base();
-    let start = section
-        .address()
-        .checked_sub(base)
-        .ok_or_else(|| Error::Parse(format!("{TEXT} section starts below the image base")))?;
+    let start = section.address().checked_sub(base).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Parse,
+            format!("{TEXT} section starts below the image base"),
+        )
+    })?;
     let size = section.size();
     let end = start.checked_add(size).ok_or_else(|| {
-        Error::Parse(format!(
-            "{TEXT} section runs past the end of the address space"
-        ))
+        Error::new(
+            ErrorKind::Parse,
+            format!("{TEXT} section runs past the end of the address space"),
+        )
     })?;
 
     let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
     let information = pdb.pdb_information().map_err(pdb_error)?;
     if information.guid.to_bytes_le() != codeview.guid() {
-        return Err(Error::Pdb(
+        return Err(Error::new(
+            ErrorKind::Pdb,
             "the PDB is not the one this executable was linked with".to_owned(),
         ));
     }
@@ -124,7 +134,7 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Erro
         }
     }
     if let Some(reason) = missing_debug_information(own_objects, own_procedures, all_procedures) {
-        return Err(Error::Pdb(reason.to_owned()));
+        return Err(Error::new(ErrorKind::Pdb, reason));
     }
     let globals = pdb.global_symbols().map_err(pdb_error)?;
     let mut iter = globals.iter();
