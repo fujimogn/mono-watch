@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use mono_watch::{RenderOptions, Scope};
+
 pub const USAGE: &str = "\
 usage: mono-watch <command> [options]
 
@@ -16,6 +18,10 @@ options of every command:
   -n, --top <N>             rows of duplicated functions (default 20, 0 for all)
       --top-increase <N>    rows of increases (default 5, 0 for all)
       --own-crates <A,B>    crates counted as your own (`-` is read as `_`)
+      --std-crates <A,B>    crates counted as std besides core, alloc and std
+      --scope <LIST>        classes to list: own, std, other (default all)
+      --filter <REGEX>      list only functions whose name matches (\\w, \\d
+                            and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
 
   -h, --help                print the help of a command and exit
@@ -77,9 +83,7 @@ pub enum Format {
 #[derive(Debug)]
 pub struct Display {
     pub format: Format,
-    pub top: usize,
-    pub top_increase: usize,
-    pub own_crates: Vec<String>,
+    pub options: RenderOptions,
 }
 
 #[derive(Debug)]
@@ -155,7 +159,7 @@ const fn switch(long: &'static str) -> Opt {
 }
 
 /// The options of every command.
-const DISPLAY: [Opt; 4] = [
+const DISPLAY: [Opt; 7] = [
     Opt {
         long: "top",
         short: Some("-n"),
@@ -163,6 +167,9 @@ const DISPLAY: [Opt; 4] = [
     },
     valued("top-increase"),
     valued("own-crates"),
+    valued("std-crates"),
+    valued("scope"),
+    valued("filter"),
     valued("format"),
 ];
 /// `--help` and `--version` count only where an option is expected.
@@ -291,25 +298,49 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
             v.parse().map_err(|_| format!("not a number: {v}"))
         })
     };
-    let format = match values.remove("format").as_deref() {
-        None | Some("text") => Format::Text,
-        Some("json") => Format::Json,
-        Some(other) => return Err(format!("--format is text or json, not {other}")),
-    };
-    Ok(Display {
-        format,
-        top: number(values.remove("top"), 20)?,
-        top_increase: number(values.remove("top-increase"), 5)?,
-        own_crates: values
-            .remove("own-crates")
+    let list = |value: Option<String>| -> Vec<String> {
+        value
             .map(|list| {
                 list.split(',')
                     .filter(|c| !c.is_empty())
                     .map(str::to_owned)
                     .collect()
             })
-            .unwrap_or_default(),
-    })
+            .unwrap_or_default()
+    };
+    let format = match values.remove("format").as_deref() {
+        None | Some("text") => Format::Text,
+        Some("json") => Format::Json,
+        Some(other) => return Err(format!("--format is text or json, not {other}")),
+    };
+    let mut options = RenderOptions::default();
+    options.top = number(values.remove("top"), options.top)?;
+    options.top_increase = number(values.remove("top-increase"), options.top_increase)?;
+    options.own_crates = list(values.remove("own-crates"));
+    options.std_crates = list(values.remove("std-crates"));
+    if let Some(given) = values.remove("scope") {
+        let mut scope = Scope::none();
+        for name in given.split(',').filter(|n| !n.is_empty()) {
+            match name {
+                "own" => scope.own = true,
+                "std" => scope.std = true,
+                "other" => scope.other = true,
+                other => {
+                    return Err(format!("--scope takes own, std and other, not {other}"));
+                }
+            }
+        }
+        if scope == Scope::none() {
+            return Err("--scope needs at least one of own, std and other".to_owned());
+        }
+        options.scope = scope;
+    }
+    if let Some(pattern) = values.remove("filter") {
+        options
+            .set_filter(&pattern)
+            .map_err(|error| error.report())?;
+    }
+    Ok(Display { format, options })
 }
 
 /// Reads the arguments after the command in order, up to `--help` or

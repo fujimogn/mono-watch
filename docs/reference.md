@@ -9,7 +9,8 @@ How to read the table, every option, Windows, and what a run costs. The
 | --- | --- |
 | header | executable name, target and `rustc`, then the base: `base <commit>`, or `base: none`, `base: missing (<commit>)` or `base: unreadable (<commit>): <reason>` when there is nothing to compare with |
 | `__text` / `.text` | size of the text section, change from the base, file size, share counted as functions |
-| `breakdown` | own crates (`--own-crates`), dependencies, `std`/`core`/`alloc`, unattributed bytes |
+| `breakdown` | own crates (`--own-crates`), other crates, `std`/`core`/`alloc` (and `--std-crates`), unattributed bytes |
+| `filtered` | shown only with `--scope` or `--filter`: how the lists were narrowed and how many groups are listed; the lines above it still count everything |
 | `top increases` | functions that grew most since the base; `[NEW]` did not exist there; `[DEL]` counts removed functions |
 | `[inlined or unattributed]` | growth of the text section that no function symbol explains |
 | `top duplicated` | groups with 2 or more copies, largest total first: total bytes, copies, share of the text section, name |
@@ -99,7 +100,10 @@ built otherwise is `base: missing`.
 | --- | --- | --- |
 | `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
 | `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
-| `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
+| `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as other |
+| `--std-crates <a,b>` | none | crates counted as `std` besides `core`, `alloc` and `std`, such as `rustc_demangle`, which the standard library links in (`-` is read as `_`) |
+| `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
+| `--filter <regex>` | none | list only functions whose name (the group key, such as `app::describe`) matches this regular expression ([`regex-lite` syntax](https://docs.rs/regex-lite/0.1/regex_lite/#syntax), the `regex` syntax with `\w`, `\d`, `\s` and case folding ASCII only; literals and `.` match any character; unanchored, so use `^app::` for a prefix) |
 | `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |
 | `--help`, `-h` | | print the usage of the command and exit 0 |
 | `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
@@ -215,7 +219,7 @@ schema 1, and does not change in 0.2.
 | `target.counted_bytes` | number | bytes counted as functions; never above `text_bytes` |
 | `breakdown` | object | the text section split by where the code comes from; the four numbers add up to `target.text_bytes` |
 | `breakdown.own` | number | groups of `--own-crates` |
-| `breakdown.std` | number | `std`, `core` and `alloc` |
+| `breakdown.std` | number | `std`, `core`, `alloc` and `--std-crates` |
 | `breakdown.other` | number | every other crate, and symbols that are not Rust |
 | `breakdown.unattributed` | number | bytes no counted function owns |
 | `breakdown.own_given` | boolean | whether `--own-crates` was given; without it `own` is 0 and your code is in `other` |
@@ -229,7 +233,7 @@ schema 1, and does not change in 0.2.
 | `base.text_bytes` | number or null | text section size of the base; null unless `found` |
 | `base.text_delta` | number or null | `target.text_bytes` minus `base.text_bytes`; null unless `found` |
 | `base.unattributed_delta` | number or null | change of the unattributed bytes; null unless `found` |
-| `changes` | array or null | every group that changed, largest increase first; null unless `base.status` is `found`. The `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
+| `changes` | array or null | every listed group that changed, largest increase first; null unless `base.status` is `found`. Without `--scope` and `--filter`, the `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
 | `changes[].key` | string | the function without type arguments |
 | `changes[].crate` | string | its crate (`std` for `core`, `alloc` and `std`) |
 | `changes[].class` | string | `own`, `std` or `other`, as in `breakdown` |
@@ -239,12 +243,17 @@ schema 1, and does not change in 0.2.
 | `changes[].before_bytes` | number | bytes in the base |
 | `changes[].after_bytes` | number | bytes now |
 | `changes[].delta` | number | `after_bytes` minus `before_bytes` |
-| `groups` | array | every group, largest first, including those with one copy |
+| `groups` | array | every group listed (all of them unless `--scope` or `--filter` narrow it), largest first, including those with one copy |
 | `groups[].key` | string | the function without type arguments |
 | `groups[].crate` | string | its crate |
 | `groups[].class` | string | `own`, `std` or `other` |
 | `groups[].copies` | number | copies |
 | `groups[].bytes` | number | bytes of all copies |
+| `filter` | object | what the lists were narrowed to; the totals (`target`, `breakdown`, `base`) always count everything |
+| `filter.scope` | array | the classes listed, out of `own`, `std` and `other` |
+| `filter.regex` | string or null | `--filter`, or null |
+| `filter.shown` | number | groups listed in `groups` |
+| `filter.total` | number | groups in the executable |
 
 ## Windows
 

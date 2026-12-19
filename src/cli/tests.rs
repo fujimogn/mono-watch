@@ -37,7 +37,10 @@ fn each_command_takes_its_files_as_positional_arguments() {
         panic!("show");
     };
     assert_eq!(show.file, std::path::Path::new("target/release/app"));
-    assert_eq!((show.display.top, show.display.top_increase), (20, 5));
+    assert_eq!(
+        (show.display.options.top, show.display.options.top_increase),
+        (20, 5)
+    );
     let Ok(Request::Diff(diff)) = parse(args(&["diff", "old.json", "new", "-n", "0"])) else {
         panic!("diff");
     };
@@ -45,7 +48,7 @@ fn each_command_takes_its_files_as_positional_arguments() {
         (diff.old.to_str(), diff.new.to_str()),
         (Some("old.json"), Some("new"))
     );
-    assert_eq!(diff.display.top, 0);
+    assert_eq!(diff.display.options.top, 0);
     let Ok(Request::Track(track)) = parse(args(&TRACK)) else {
         panic!("track");
     };
@@ -154,7 +157,10 @@ fn values_and_files_may_start_with_a_dash() {
     let Ok(Request::Show(show)) = parse(args(&["show", "--top=3", "--", "-app"])) else {
         panic!("show");
     };
-    assert_eq!((show.file.to_str(), show.display.top), (Some("-app"), 3));
+    assert_eq!(
+        (show.file.to_str(), show.display.options.top),
+        (Some("-app"), 3)
+    );
     let Ok(Request::Show(show)) = parse(args(&["show", "-"])) else {
         panic!("show");
     };
@@ -167,7 +173,7 @@ fn own_crates_are_split_at_commas() {
     else {
         panic!("show");
     };
-    assert_eq!(show.display.own_crates, ["my-app", "core_x"]);
+    assert_eq!(show.display.options.own_crates, ["my-app", "core_x"]);
 }
 
 #[test]
@@ -187,11 +193,40 @@ fn the_format_is_text_or_json() {
 }
 
 #[test]
+fn scope_std_crates_and_filter_are_read_and_checked() {
+    let Ok(Request::Show(show)) = parse(args(&[
+        "show",
+        "a",
+        "--scope",
+        "own,other",
+        "--std-crates",
+        "rustc-demangle",
+        "--filter",
+        "^app::",
+    ])) else {
+        panic!("show");
+    };
+    let options = &show.display.options;
+    assert!(options.scope.own && !options.scope.std && options.scope.other);
+    assert_eq!(options.std_crates, ["rustc-demangle"]);
+    assert_eq!(options.filter(), Some("^app::"));
+    assert_eq!(
+        refused(&["show", "a", "--scope", "own,deps"]),
+        "--scope takes own, std and other, not deps"
+    );
+    assert_eq!(
+        refused(&["show", "a", "--scope", ","]),
+        "--scope needs at least one of own, std and other"
+    );
+    assert!(refused(&["show", "a", "--filter", "("]).starts_with("invalid --filter (: "));
+}
+
+#[test]
 fn a_short_option_may_carry_its_value() {
     let Ok(Request::Show(show)) = parse(args(&["show", "a", "-n5"])) else {
         panic!("show");
     };
-    assert_eq!(show.display.top, 5);
+    assert_eq!(show.display.options.top, 5);
     assert!(matches!(
         parse(args(&["help", "diff"])),
         Ok(Request::Help(super::DIFF_USAGE))
