@@ -133,7 +133,7 @@ fn argument_end(chars: &[char], open: usize) -> Option<usize> {
 }
 
 /// `text_section` for ELF and Mach-O as it was.
-pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, String> {
+pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'static>, String> {
     let file = object::File::parse(data).map_err(|error| format!("cannot parse: {error}"))?;
     let format = file.format();
     let (wanted, size_source) = match format {
@@ -188,7 +188,7 @@ fn counted_functions(
     size_source: SizeSource,
     section_bytes: u64,
     end: u64,
-) -> Result<TextSection, String> {
+) -> Result<TextSection<'static>, String> {
     // Functions first at one address so an alias label does not hide them.
     symbols.sort_by(|a, b| a.0.cmp(&b.0).then(b.3.cmp(&a.3)).then(a.2.cmp(&b.2)));
     symbols.dedup_by_key(|s| s.0);
@@ -206,7 +206,7 @@ fn counted_functions(
             continue;
         }
         functions.push(Function {
-            name: name.clone(),
+            name: std::borrow::Cow::Owned(name.clone()),
             address: *address,
             size,
         });
@@ -232,7 +232,7 @@ fn is_label(name: &str) -> bool {
 }
 
 /// `analyze` as it was, on an already read text section.
-pub(crate) fn group(text: TextSection, file_bytes: u64) -> Analysis {
+pub(crate) fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
     let mut groups: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut counted_bytes = 0;
     for function in &text.functions {

@@ -83,21 +83,24 @@ pub struct ReadOptions {
     pub pdb: Option<PathBuf>,
 }
 
-/// The text section of one file and the functions counted in it.
+/// The text section of one file and the functions counted in it. Names
+/// are borrowed from the file data where they can be.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TextSection {
+pub(crate) struct TextSection<'a> {
     /// `__text` on Mach-O, `.text` on ELF and PE.
     pub name: String,
     pub bytes: u64,
     pub size_source: SizeSource,
     /// Sorted by address.
-    pub functions: Vec<Function>,
+    pub functions: Vec<Function<'a>>,
 }
 
 /// One function symbol with the size this tool assigns to it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Function {
-    pub name: String,
+pub(crate) struct Function<'a> {
+    /// Borrowed from the file, or owned when it had to be changed (bytes
+    /// that are not UTF-8) or came from a PDB.
+    pub name: Cow<'a, str>,
     pub address: u64,
     pub size: u64,
 }
@@ -198,7 +201,7 @@ pub(crate) fn pe_pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
     pe::pdb_path(data)
 }
 
-fn group(text: TextSection, file_bytes: u64) -> Analysis {
+fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
     let TextSection {
         name: section,
         bytes: text_bytes,
@@ -249,7 +252,7 @@ fn group(text: TextSection, file_bytes: u64) -> Analysis {
 ///
 /// # Errors
 /// See [`analyze`].
-pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, Error> {
+pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
     let file = object::File::parse(data)
         .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))?;
     let format = file.format();
@@ -322,13 +325,13 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection, Error> {
 /// Turns the symbols of one section, as `(address, size, name, function)`,
 /// into the counted functions. Aliases at one address count once, and no
 /// function reaches past the next symbol or the section `end`.
-fn counted_functions(
-    mut symbols: Vec<(u64, u64, Cow<'_, str>, bool)>,
+fn counted_functions<'a>(
+    mut symbols: Vec<(u64, u64, Cow<'a, str>, bool)>,
     section: &str,
     size_source: SizeSource,
     section_bytes: u64,
     end: u64,
-) -> Result<TextSection, Error> {
+) -> Result<TextSection<'a>, Error> {
     // Functions first at one address so an alias label does not hide them.
     symbols.sort_by(|a, b| a.0.cmp(&b.0).then(b.3.cmp(&a.3)).then(a.2.cmp(&b.2)));
     symbols.dedup_by_key(|s| s.0);
@@ -346,9 +349,9 @@ fn counted_functions(
         if size == 0 {
             continue;
         }
-        // Each name is taken once; a borrowed one is copied only here.
+        // Each name is moved out once, still borrowed from the file.
         functions.push(Function {
-            name: std::mem::take(&mut symbols[i].2).into_owned(),
+            name: std::mem::take(&mut symbols[i].2),
             address,
             size,
         });

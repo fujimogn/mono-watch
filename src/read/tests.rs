@@ -10,7 +10,7 @@ fn sizes(data: &[u8]) -> Vec<(String, u64)> {
         .expect("text section")
         .functions
         .into_iter()
-        .map(|f| (f.name, f.size))
+        .map(|f| (f.name.into_owned(), f.size))
         .collect()
 }
 

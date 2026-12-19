@@ -61,7 +61,7 @@ fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
 /// symbol. A monomorphized copy is internal to its object file and has no
 /// public symbol, so the executable must be built with debug information
 /// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
-pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Error> {
+pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'static>, Error> {
     let file = parse(image)?;
     if file.format() != BinaryFormat::Pe {
         return Err(Error::new(
