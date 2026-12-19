@@ -113,7 +113,7 @@ pub struct RenderOptions {
     /// Which classes of crate the tables and the JSON list. The totals
     /// (text section, breakdown) always count everything.
     pub scope: Scope,
-    filter: Option<regex::Regex>,
+    filter: Option<regex_lite::Regex>,
 }
 
 impl Default for RenderOptions {
@@ -131,14 +131,16 @@ impl Default for RenderOptions {
 
 impl RenderOptions {
     /// Lists only the groups whose key matches `pattern`, a regular
-    /// expression in the syntax of the `regex` crate (unanchored: `^app::`
-    /// for keys that start with `app::`). The totals still count everything.
+    /// expression in the syntax of the `regex-lite` crate (unanchored:
+    /// `^app::` for keys that start with `app::`). Literals and `.` match any
+    /// character; the classes `\w`, `\d`, `\s` and case folding are ASCII
+    /// only. The totals still count everything.
     ///
     /// # Errors
     /// An [`ErrorKind::InvalidFilter`](crate::ErrorKind::InvalidFilter)
     /// error when `pattern` is not a valid regular expression.
     pub fn set_filter(&mut self, pattern: &str) -> Result<(), Error> {
-        let regex = regex::Regex::new(pattern).map_err(|error| {
+        let regex = regex_lite::Regex::new(pattern).map_err(|error| {
             Error::new(
                 crate::error::ErrorKind::InvalidFilter,
                 format!("invalid --filter {pattern}"),
@@ -152,7 +154,7 @@ impl RenderOptions {
     /// The pattern given to [`RenderOptions::set_filter`], if any.
     #[must_use]
     pub fn filter(&self) -> Option<&str> {
-        self.filter.as_ref().map(regex::Regex::as_str)
+        self.filter.as_ref().map(regex_lite::Regex::as_str)
     }
 
     /// Whether the tables and the JSON list every group.

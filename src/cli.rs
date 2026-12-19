@@ -20,7 +20,8 @@ options of every command:
       --own-crates <A,B>    crates counted as your own (`-` is read as `_`)
       --std-crates <A,B>    crates counted as std besides core, alloc and std
       --scope <LIST>        classes to list: own, std, other (default all)
-      --filter <REGEX>      list only functions whose name matches
+      --filter <REGEX>      list only functions whose name matches (\\w, \\d
+                            and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
 
   -h, --help                print the help of a command and exit

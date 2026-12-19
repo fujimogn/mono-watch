@@ -619,3 +619,25 @@ fn scope_and_filter_narrow_the_rows_and_not_the_totals() {
     assert!(std::error::Error::source(&error).is_some());
     assert_eq!(bad.filter(), None);
 }
+
+/// Names that are not ASCII match by their literal characters and by `.`;
+/// `\w` is ASCII only (`regex-lite`).
+#[test]
+fn the_filter_matches_names_that_are_not_ascii() {
+    let mut head = record("c", 1_000, &[("app::名前", 2, 300), ("app::name", 2, 200)]);
+    crates(&mut head);
+    let listed = |pattern: &str| -> Vec<String> {
+        let mut options = RenderOptions::default();
+        options.set_filter(pattern).expect("valid");
+        let value = json(&head, Base::NotGiven, &options);
+        value["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["key"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(listed("名前$"), ["app::名前"]);
+    assert_eq!(listed("^app::..$"), ["app::名前"]);
+    assert_eq!(listed(r"^app::\w+$"), ["app::name"]);
+}
