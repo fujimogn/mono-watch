@@ -296,7 +296,7 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
             .map(|list| {
                 list.split(',')
                     .filter(|c| !c.is_empty())
-                    .map(|c| c.replace('-', "_"))
+                    .map(str::to_owned)
                     .collect()
             })
             .unwrap_or_default(),
