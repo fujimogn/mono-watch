@@ -162,10 +162,10 @@ fn values_and_files_may_start_with_a_dash() {
 }
 
 #[test]
-fn own_crates_are_split_and_dashes_read_as_underscores() {
+fn own_crates_are_split_at_commas() {
     let Ok(Request::Show(show)) = parse(args(&["show", "a", "--own-crates", "my-app,,core_x"]))
     else {
         panic!("show");
     };
-    assert_eq!(show.display.own_crates, ["my_app", "core_x"]);
+    assert_eq!(show.display.own_crates, ["my-app", "core_x"]);
 }
