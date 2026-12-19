@@ -185,3 +185,15 @@ fn the_format_is_text_or_json() {
         "--format is text or json, not csv"
     );
 }
+
+#[test]
+fn a_short_option_may_carry_its_value() {
+    let Ok(Request::Show(show)) = parse(args(&["show", "a", "-n5"])) else {
+        panic!("show");
+    };
+    assert_eq!(show.display.top, 5);
+    assert!(matches!(
+        parse(args(&["help", "diff"])),
+        Ok(Request::Help(super::DIFF_USAGE))
+    ));
+}

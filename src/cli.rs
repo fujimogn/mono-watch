@@ -21,7 +21,9 @@ options of every command:
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit
 
-`mono-watch <command> --help` shows the options of one command.";
+`mono-watch help <command>` shows the options of one command.
+
+exit status: 0 success, 1 an input cannot be read or analyzed, 2 usage error";
 
 pub const SHOW_USAGE: &str = "\
 usage: mono-watch show <FILE> [--pdb <PATH>] [options]
@@ -122,11 +124,10 @@ pub enum Request {
     Version,
 }
 
-/// A usage error: the reason and the usage text to print after it.
+/// A usage error, with its one-line reason.
 #[derive(Debug)]
 pub struct UsageError {
     pub reason: String,
-    pub usage: &'static str,
 }
 
 /// One option: its long name without `--`, an optional short form, and
@@ -198,15 +199,23 @@ enum Read {
 
 /// Reads the whole command line (without the program name).
 pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageError> {
-    let usage_error = |reason: String| UsageError {
-        reason,
-        usage: USAGE,
-    };
+    let usage_error = |reason: String| UsageError { reason };
     let Some(command) = raw.next() else {
         return Err(usage_error("no command given".to_owned()));
     };
-    let (options, usage, positional): (&[Opt], _, _) = match command.as_str() {
-        "--help" | "-h" | "help" => return Ok(Request::Help(USAGE)),
+    let (options, usage, positional): (&[Opt], &'static str, &[&str]) = match command.as_str() {
+        "--help" | "-h" => return Ok(Request::Help(USAGE)),
+        "help" => {
+            return match raw.next().as_deref() {
+                None => Ok(Request::Help(USAGE)),
+                Some("show") => Ok(Request::Help(SHOW_USAGE)),
+                Some("diff") => Ok(Request::Help(DIFF_USAGE)),
+                Some("track") => Ok(Request::Help(TRACK_USAGE)),
+                Some(other) => Err(usage_error(format!(
+                    "unknown command {other} (expected show, diff or track)"
+                ))),
+            };
+        }
         "--version" | "-V" => return Ok(Request::Version),
         "show" => (&SHOW, SHOW_USAGE, &["<FILE>"][..]),
         "diff" => (&DIFF, DIFF_USAGE, &["<OLD>", "<NEW>"][..]),
@@ -222,7 +231,7 @@ pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageErro
             )));
         }
     };
-    let fail = |reason: String| UsageError { reason, usage };
+    let fail = |reason: String| UsageError { reason };
     let mut parsed = match read(raw, options).map_err(fail)? {
         Read::Parsed(parsed) => parsed,
         Read::Help => return Ok(Request::Help(usage)),
@@ -333,8 +342,12 @@ fn read(mut raw: impl Iterator<Item = String>, options: &[Opt]) -> Result<Read, 
             "--version" | "-V" => return Ok(Read::Version),
             _ => {}
         }
+        // `--name=value`, and a short option with its value attached (`-n5`).
         let (name, inline) = match arg.split_once('=') {
             Some((name, value)) => (name, Some(value.to_owned())),
+            None if !arg.starts_with("--") && arg.len() > 2 && arg.is_char_boundary(2) => {
+                (&arg[..2], Some(arg[2..].to_owned()))
+            }
             None => (arg.as_str(), None),
         };
         let opt = find(name).ok_or_else(|| format!("unknown option {name}"))?;
