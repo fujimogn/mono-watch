@@ -786,3 +786,49 @@ fn every_symbol_of_a_program_built_both_ways_matches_the_reference() {
     assert!(counts[0].2 > 500, "{counts:?}");
     assert!(counts[1].3 > 100, "{counts:?}");
 }
+
+#[test]
+fn doubling_backrefs_in_written_text_stop_at_the_size_limit() {
+    // rustc-demangle's `demangle_exponential_explosion`, in an impl's
+    // `Self` type, which is written: every `B..E` doubles the output. At 40
+    // levels the whole text would be terabytes; both sides must stop at
+    // the size limit instead.
+    for levels in [6, 20, 26, 40] {
+        let mut sym = format!("MC0{}p", "T".repeat(levels));
+        for k in 0..levels {
+            sym.push_str(&format!("B{}E", base62((3 + levels - k) as u64)));
+        }
+        let raw = format!("_R{sym}");
+        let start = std::time::Instant::now();
+        assert_same_key(&raw);
+        assert!(
+            start.elapsed().as_secs() < 5,
+            "{levels} levels took too long"
+        );
+    }
+}
+
+#[test]
+fn a_path_reused_in_a_value_counts_its_double_colons() {
+    // A path first printed as a type argument (`a<>`), then through
+    // backrefs inside const values (`a::<>`): the size near the limit must
+    // count the longer form.
+    for levels in 8..=16 {
+        let mut sym = "INvCs_1m1f".to_owned();
+        let path = sym.len();
+        sym.push_str(&format!("{}C1a{}", "I".repeat(60), "E".repeat(60)));
+        sym.push_str(&format!("NvB{}1b", base62(path as u64)));
+        // Const arguments, each a tuple of two copies of the one before.
+        sym.push('K');
+        let mut previous = sym.len();
+        sym.push_str(&format!("TVB{}UE", base62(path as u64)));
+        for _ in 0..levels {
+            sym.push('K');
+            let start = sym.len();
+            sym.push_str(&format!("TB{0}B{0}E", base62(previous as u64)));
+            previous = start;
+        }
+        sym.push('E');
+        assert_same_key(&format!("_R{sym}"));
+    }
+}

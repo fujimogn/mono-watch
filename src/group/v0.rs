@@ -108,11 +108,14 @@ pub(super) struct Seen {
     size: usize,
 }
 
+/// What a backref target was printed as. A path and a constant print
+/// `::` before their type arguments only in a value (`in_value`), so the
+/// size differs and the two are kept apart.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Path,
+    Path { in_value: bool },
     Type,
-    Const,
+    Const { in_value: bool },
     DynTrait,
 }
 
@@ -385,6 +388,10 @@ impl<'s> Printer<'s, '_> {
     /// Before a type argument list is left out: the stripper must read the
     /// text written so far as a path, so that it removes the same list.
     /// `in_value` lists follow `::`, which it always reads so.
+    ///
+    /// This copies the condition of `strip_type_arguments` (and the `}`
+    /// check in `constant` copies `normalize_braces`): when either changes,
+    /// change this file and its reference test with it.
     fn open_list(&mut self, in_value: bool) -> Step {
         if !self.print || !self.emit || in_value {
             return Ok(());
@@ -419,6 +426,11 @@ impl<'s> Printer<'s, '_> {
         if !self.print {
             return Ok(());
         }
+        // Backrefs can double the output at every level, written or not;
+        // stop as soon as the reference would, not only at the end.
+        if self.size > MAX_SIZE {
+            return Err(Bail);
+        }
         if !self.emit
             && let Some(seen) = self.seen.iter().find(|seen| {
                 seen.at == target
@@ -444,13 +456,18 @@ impl<'s> Printer<'s, '_> {
         self.depth += 1;
         self.deepest = self.depth;
         print(self)?;
-        self.seen.push(Seen {
-            at: target,
-            kind,
-            bound_lifetimes: self.bound_lifetimes,
-            depth: self.deepest - (depth + 1),
-            size: self.size - size,
-        });
+        let bound_lifetimes = self.bound_lifetimes;
+        if !self.seen.iter().any(|seen| {
+            seen.at == target && seen.kind == kind && seen.bound_lifetimes <= bound_lifetimes
+        }) {
+            self.seen.push(Seen {
+                at: target,
+                kind,
+                bound_lifetimes,
+                depth: self.deepest - (depth + 1),
+                size: self.size - size,
+            });
+        }
         self.next = next;
         self.depth = depth;
         self.deepest = self.deepest.max(deepest);
@@ -490,6 +507,9 @@ impl<'s> Printer<'s, '_> {
     fn list(&mut self, item: impl Fn(&mut Self) -> Step, separator: &str) -> Step<usize> {
         let mut count = 0;
         while !self.eat(b'E') {
+            if self.size > MAX_SIZE {
+                return Err(Bail);
+            }
             if count > 0 {
                 self.put(separator);
             }
@@ -564,7 +584,7 @@ impl<'s> Printer<'s, '_> {
                 self.put(">");
                 self.close_list(emit);
             }
-            b'B' => self.backref_then(Kind::Path, |this| this.path(in_value))?,
+            b'B' => self.backref_then(Kind::Path { in_value }, |this| this.path(in_value))?,
             _ => return Err(Bail),
         }
         self.pop_depth();
@@ -855,7 +875,7 @@ impl<'s> Printer<'s, '_> {
                     _ => return Err(Bail),
                 }
             }
-            b'B' => self.backref_then(Kind::Const, |this| this.constant(in_value))?,
+            b'B' => self.backref_then(Kind::Const { in_value }, |this| this.constant(in_value))?,
             _ => return Err(Bail),
         }
         if braced {
