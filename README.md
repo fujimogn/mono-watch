@@ -18,14 +18,22 @@ and what grew since the merge-base.
 ```console
 $ cargo install mono-watch
 $ mono-watch show target/release/app --own-crates app --top 3
+mono-watch: app
+  base: none
+  __text 249,768 B  file 532,144 B  in functions 100.0%
   breakdown: own 3,080 B  other 71,516 B  std 175,172 B  unattributed 0 B
+  top 3 duplicated (2+ copies, by total size)
+       total B  copies   share  name
         11,068       6    4.4%  core::cell::once::OnceCell::try_init
          8,336      63    3.3%  core::ptr::drop_glue
+         7,876       7    3.2%  core::slice::sort::unstable::quicksort::quicksort
+  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
 ```
 
-(three lines of the [full output below](#a-minimal-example): the bytes of
-your own code against everything else, and the generic functions with the
-most bytes over all their copies.)
+The breakdown puts the bytes of your own code against everything else, and
+the table lists the generic functions with the most bytes over all their
+copies. The program is the minimal example further down, built for arm64
+macOS.
 
 | System | Executable | Notes |
 | --- | --- | --- |
@@ -47,8 +55,10 @@ exists in hundreds of versions. mono-watch counts every copy that has a
 symbol, sums its bytes per group, and splits the text section into your own
 crates, other crates, `std`, and bytes that belong to no function.
 
-![mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON](docs/assets/flow-light.svg#gh-light-mode-only)
-![mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON](docs/assets/flow-dark.svg#gh-dark-mode-only)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-dark.svg">
+  <img alt="mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON" src="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-light.svg">
+</picture>
 
 `widen::<u8>` and `widen::<u32>` are two copies of `widen`, and closures
 inside them are grouped the same way. A test builds a
@@ -84,12 +94,9 @@ profile; see [Windows](docs/reference.md#windows).
 ## Keep it at the end of a project check
 
 mono-watch only reports and never fails a build, so it can run after every
-check. One run on a 13.5 MB executable with 10,637 functions takes 257.5
-million instructions, 29.4% fewer than before 0.1.1, with the same output
-byte for byte ([measured](docs/release/v0-1-1.md#performance)).
-
-![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-light.svg#gh-light-mode-only)
-![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-dark.svg#gh-dark-mode-only)
+check. In 0.2.0, one `track` run on an 8.2 MB executable takes 122.4
+million instructions, 28% fewer than 0.1.1
+([measured](docs/release/v0-2-0.md#performance)).
 
 ### A minimal example
 
