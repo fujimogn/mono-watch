@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use super::{Base, RenderOptions, breakdown, class};
+use super::{Agreement, Base, RenderOptions, agreement, breakdown, class, known};
 use crate::record::Record;
 
 const SCHEMA: u64 = 1;
@@ -86,7 +86,7 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     out.open("target", "{");
     out.text("name", &c.name);
     // An executable read without conditions (show, diff) has none of these.
-    let conditions = !(c.triple.is_empty() && c.rustc.is_empty());
+    let conditions = known(c);
     out.known("triple", &c.triple);
     out.known("rustc", &c.rustc);
     if conditions {
@@ -131,6 +131,28 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     match &reason {
         Some(reason) => out.text("reason", reason),
         None => out.null("reason"),
+    }
+    match base {
+        Base::Found { conditions, .. } => {
+            let (word, names) = match agreement(c, conditions) {
+                Agreement::Same => ("same", Vec::new()),
+                Agreement::Differ(names) => ("differ", names),
+                Agreement::Unknown => ("unknown", Vec::new()),
+            };
+            out.text("conditions", word);
+            out.open("conditions_differ", "[");
+            for (i, name) in names.iter().enumerate() {
+                if i > 0 {
+                    out.raw(",");
+                }
+                out.string(name);
+            }
+            out.raw("]");
+        }
+        _ => {
+            out.null("conditions");
+            out.null("conditions_differ");
+        }
     }
     let comparison = base.comparison();
     match comparison {

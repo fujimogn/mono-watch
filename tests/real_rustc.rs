@@ -463,3 +463,55 @@ fn every_command_writes_json() {
     assert_eq!(value["base"]["status"], "found");
     assert_eq!(value["changes"], serde_json::json!([]));
 }
+
+/// `diff` compares records built under other conditions (a toolchain update,
+/// another profile) instead of refusing, and names what differs.
+#[test]
+fn diff_names_the_conditions_that_differ() {
+    let dir = scratch("diff-conditions");
+    let binary = build(&dir, "app", PROGRAM).display().to_string();
+    let record = |rustc: &str, file: &str| {
+        let out = dir.join(file).display().to_string();
+        let (ok, _, stderr) = tool(&[
+            "track",
+            &binary,
+            "--name",
+            "app",
+            "--triple",
+            "t",
+            "--rustc",
+            rustc,
+            "--build-conditions",
+            "",
+            "--commit",
+            "aaaaaaaaaaaa",
+            "--cache-dir",
+            &dir.join("cache").display().to_string(),
+            "--no-record",
+            "--record-out",
+            &out,
+        ]);
+        assert!(ok, "{stderr}");
+        out
+    };
+    let old = record("rustc 1.99.0", "old.json");
+    let new = record("rustc 1.100.1", "new.json");
+    let (ok, stdout, stderr) = tool(&["diff", &old, &new]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains("  conditions differ: rustc 1.99.0 -> rustc 1.100.1\n"),
+        "{stdout}"
+    );
+    let (ok, stdout, _) = tool(&["diff", &old, &new, "--format", "json"]);
+    assert!(ok);
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["base"]["conditions"], "differ");
+    assert_eq!(
+        value["base"]["conditions_differ"],
+        serde_json::json!(["rustc"])
+    );
+    let (ok, stdout, _) = tool(&["diff", &old, &binary, "--format", "json"]);
+    assert!(ok);
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["base"]["conditions"], "unknown");
+}

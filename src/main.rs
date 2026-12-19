@@ -11,8 +11,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions,
-    analyze_file, compare, render_json, render_text,
+    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, RenderOptions, analyze_file,
+    compare, render_json, render_text,
 };
 
 mod cli;
@@ -62,6 +62,12 @@ fn render_options(display: &Display) -> RenderOptions {
     options.top_increase = display.top_increase;
     options.own_crates.clone_from(&display.own_crates);
     options
+}
+
+/// Whether the record came with conditions (`track`), not from an
+/// executable read without them.
+fn known(record: &Record) -> bool {
+    !(record.conditions.triple.is_empty() && record.conditions.rustc.is_empty())
 }
 
 /// The report in the asked format.
@@ -134,6 +140,7 @@ fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let base = Base::Found {
         commit: &label,
         comparison: &comparison,
+        conditions: known(&old).then_some(&old.conditions),
     };
     Ok(render(&new, base, &diff.display))
 }
@@ -171,7 +178,12 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     };
     let base = match (&loaded, &comparison) {
         (None, _) => Base::NotGiven,
-        (Some((commit, _)), Some(comparison)) => Base::Found { commit, comparison },
+        // The base record was found under the head's own conditions.
+        (Some((commit, _)), Some(comparison)) => Base::Found {
+            commit,
+            comparison,
+            conditions: Some(&head.conditions),
+        },
         (Some((commit, Lookup::Unreadable { error, .. })), None) => {
             Base::Unreadable { commit, error }
         }
