@@ -1,7 +1,20 @@
 [package]
 categories = ["development-tools", "development-tools::profiling", "command-line-utilities"]
 description = "Report monomorphization copies in a built Rust executable"
+documentation = "https://docs.rs/mono-watch"
 edition = "2024"
+# The crate is the library, the command, the licenses and the documents a
+# user reads; the test fixtures, the figures and CI stay in the repository.
+include = [
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/SECURITY.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
 keywords = ["monomorphization", "generics", "binary-size", "code-size", "symbols"]
 license = "MIT OR Apache-2.0"
 name = "mono-watch"

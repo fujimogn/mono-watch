@@ -46,6 +46,12 @@ see [Migrating from 0.1](#migrating-from-01). Records (schema 1) written by
   `record is not valid JSON: <reason from serde_json>`.
 - On Windows, only procedure and public records of the PDB are parsed:
   43% fewer instructions for one run, the same output (#11).
+- Group keys of v0 symbols come from a demangler that skips the type
+  arguments the key drops (#13), and the brace rewrites of a name are one
+  byte pass (#12): with the borrowed names (#10), one `track` run takes
+  about 28% fewer instructions on Linux than 0.1.1.
+- The crate on crates.io holds the library and the command only; the tests
+  that read fixtures run from the repository, not from the package.
 
 ### Fixed
 

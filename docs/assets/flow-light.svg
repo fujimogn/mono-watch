@@ -1,4 +1,4 @@
-<svg data-theme="light" viewBox="0 0 720 296" role="img" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" style="" width="720" height="296" xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: 'JetBrains Mono'; font-weight: 400; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'); }
+<svg data-theme="light" viewBox="0 0 720 420" role="img" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" style="" width="720" height="420" xmlns="http://www.w3.org/2000/svg"><style>@font-face { font-family: 'JetBrains Mono'; font-weight: 400; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'); }
 @font-face { font-family: 'JetBrains Mono'; font-weight: 500; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'); }
 @font-face { font-family: 'JetBrains Mono'; font-weight: 600; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'); }
 @font-face { font-family: 'JetBrains Mono'; font-weight: 700; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'); }
@@ -251,20 +251,20 @@ svg[data-theme="dark"] { --bg: #020617; --grid: #1e293b; --text: #ffffff; --text
 rect.c-bg-rect { fill: var(--bg); }
 </style><rect width="100%" height="100%" class="c-bg-rect"/>
         <title id="archify-diagram-title">mono-watch</title>
-        <desc id="archify-diagram-description">read, group, record, compare</desc>
+        <desc id="archify-diagram-description">show, diff and track</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-            <polygon points="0 0, 10 3.5, 0 7" class="m-default"/>
+            <polygon points="0 0, 10 3.5, 0 7" class="m-default" />
           </marker>
           <marker id="arrowhead-emphasis" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-            <polygon points="0 0, 10 3.5, 0 7" class="m-emphasis"/>
+            <polygon points="0 0, 10 3.5, 0 7" class="m-emphasis" />
           </marker>
           <marker id="arrowhead-security" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-            <polygon points="0 0, 10 3.5, 0 7" class="m-security"/>
+            <polygon points="0 0, 10 3.5, 0 7" class="m-security" />
           </marker>
           <marker id="arrowhead-dashed" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-            <polygon points="0 0, 10 3.5, 0 7" class="m-dashed"/>
+            <polygon points="0 0, 10 3.5, 0 7" class="m-dashed" />
           </marker>
           <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
             <path d="M 40 0 L 0 0 0 40" class="c-grid" stroke-width="0.5"/>
@@ -272,14 +272,17 @@ rect.c-bg-rect { fill: var(--bg); }
         </defs>
 
         <!-- Background Grid -->
-        <rect width="100%" height="100%" fill="url(#grid)"/>
+        <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="640" height="104" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="74" class="t-dim" font-size="10" font-weight="600">01 / One run</text>
+        <text x="54" y="74" class="t-dim" font-size="10" font-weight="600">01 / Read</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="176" width="640" height="104" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="198" class="t-dim" font-size="10" font-weight="600">02 / Output</text>
+        <text x="54" y="198" class="t-dim" font-size="10" font-weight="600">02 / Compare</text>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="300" width="640" height="104" rx="10" class="c-lane" stroke-width="1"/>
+        <text x="54" y="322" class="t-dim" font-size="10" font-weight="600">03 / Report</text>
 
         <!-- Phase headers -->
 
@@ -288,14 +291,16 @@ rect.c-bg-rect { fill: var(--bg); }
 
 
         <!-- Edge paths -->
-        <path data-edge-from="read" data-edge-to="group" data-edge-key="0" data-edge-id="read-group" data-composition-points="134,119;174,119" d="M 134 119 L 174 119" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="group" data-edge-to="record" data-edge-key="1" data-edge-id="group-record" data-composition-points="266,119;384,119" d="M 266 119 L 384 119" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="record" data-edge-to="compare" data-edge-key="2" data-edge-id="record-compare" data-composition-points="476,119;579,119" d="M 476 119 L 579 119" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="compare" data-edge-to="table" data-edge-key="3" data-edge-id="compare-table" data-composition-points="625,145;625,166;625,166;625,217" d="M 625 145 L 625 166 L 625 166 L 625 217" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="exe" data-edge-to="group" data-edge-key="0" data-edge-id="exe-group" data-composition-points="134,119;254,119" d="M 134 119 L 254 119" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="group" data-edge-to="compare" data-edge-key="1" data-edge-id="group-compare" data-composition-points="346,119;346,166;430,166;430,217" d="M 346 119 L 346 166 L 430 166 L 430 217" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="record" data-edge-to="compare" data-edge-label="base" data-edge-key="2" data-edge-id="record-compare" data-composition-points="579,243;476,243" d="M 579 243 L 476 243" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="group" data-edge-to="text" data-edge-label="show" data-edge-key="3" data-edge-id="group-text" data-composition-points="300,145;300,341" d="M 300 145 L 300 341" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="compare" data-edge-to="text" data-edge-key="4" data-edge-id="compare-text" data-composition-points="384,243;365,243;365,367;346,367" d="M 384 243 L 365 243 L 365 367 L 346 367" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="compare" data-edge-to="json" data-edge-key="5" data-edge-id="compare-json" data-composition-points="430,269;430,290;625,290;625,341" d="M 430 269 L 430 290 L 625 290 L 625 341" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
 
         <!-- Nodes -->
-        <g id="node-read" data-node-id="read" data-node-label="Read" tabindex="0" role="button" aria-label="Focus Read, ELF / Mach-O, One run" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="ELF / Mach-O" data-node-context="One run">
-          <title>Read · ELF / Mach-O · One run</title>
+        <g id="node-exe" data-node-id="exe" data-node-label="Executable" tabindex="0" role="button" aria-label="Focus Executable, ELF, Mach-O, PE, Read" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="ELF, Mach-O, PE" data-node-context="Read">
+          <title>Executable · ELF, Mach-O, PE · Read</title>
           <rect x="42" y="93" width="92" height="52" rx="6" class="c-mask"/>
           <rect x="42" y="93" width="92" height="52" rx="6" class="c-frontend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(48 99) scale(0.6875)">
@@ -304,62 +309,86 @@ rect.c-bg-rect { fill: var(--bg); }
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text x="88" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Read</text>
-          <text x="88" y="131" class="t-muted" font-size="8" text-anchor="middle">ELF / Mach-O</text>
+          <text data-detail-anchor="" x="88" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Executable</text>
+          <text data-detail="context" x="88" y="131" class="t-muted" font-size="8" text-anchor="middle">ELF, Mach-O, PE</text>
         </g>
 
-        <g id="node-group" data-node-id="group" data-node-label="Group" tabindex="0" role="button" aria-label="Focus Group, drop type args, One run" aria-pressed="false" data-node-kind="backend" data-node-sublabel="drop type args" data-node-context="One run">
-          <title>Group · drop type args · One run</title>
-          <rect x="174" y="93" width="92" height="52" rx="6" class="c-mask"/>
-          <rect x="174" y="93" width="92" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(180 99) scale(0.6875)">
+        <g id="node-group" data-node-id="group" data-node-label="Group" tabindex="0" role="button" aria-label="Focus Group, drop type args, Read" aria-pressed="false" data-node-kind="backend" data-node-sublabel="drop type args" data-node-context="Read">
+          <title>Group · drop type args · Read</title>
+          <rect x="254" y="93" width="92" height="52" rx="6" class="c-mask"/>
+          <rect x="254" y="93" width="92" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(260 99) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text x="220" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Group</text>
-          <text x="220" y="131" class="t-muted" font-size="8" text-anchor="middle">drop type args</text>
+          <text data-detail-anchor="" x="300" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Group</text>
+          <text data-detail="context" x="300" y="131" class="t-muted" font-size="8" text-anchor="middle">drop type args</text>
         </g>
 
-        <g id="node-record" data-node-id="record" data-node-label="Record" tabindex="0" role="button" aria-label="Focus Record, JSON per commit, One run" aria-pressed="false" data-node-kind="database" data-node-sublabel="JSON per commit" data-node-context="One run">
-          <title>Record · JSON per commit · One run</title>
-          <rect x="384" y="93" width="92" height="52" rx="6" class="c-mask"/>
-          <rect x="384" y="93" width="92" height="52" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(390 99) scale(0.6875)">
+        <g id="node-compare" data-node-id="compare" data-node-label="Compare" tabindex="0" role="button" aria-label="Focus Compare, diff, track, Compare" aria-pressed="false" data-node-kind="backend" data-node-sublabel="diff, track" data-node-context="Compare">
+          <title>Compare · diff, track · Compare</title>
+          <rect x="384" y="217" width="92" height="52" rx="6" class="c-mask"/>
+          <rect x="384" y="217" width="92" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(390 223) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-detail-anchor="" x="430" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Compare</text>
+          <text data-detail="context" x="430" y="255" class="t-muted" font-size="8" text-anchor="middle">diff, track</text>
+        </g>
+
+        <g id="node-record" data-node-id="record" data-node-label="Record" tabindex="0" role="button" aria-label="Focus Record, JSON per commit, Compare" aria-pressed="false" data-node-kind="database" data-node-sublabel="JSON per commit" data-node-context="Compare">
+          <title>Record · JSON per commit · Compare</title>
+          <rect x="579" y="217" width="92" height="52" rx="6" class="c-mask"/>
+          <rect x="579" y="217" width="92" height="52" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(585 223) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text x="430" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Record</text>
-          <text x="430" y="131" class="t-muted" font-size="8" text-anchor="middle">JSON per commit</text>
+          <text data-detail-anchor="" x="625" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Record</text>
+          <text data-detail="context" x="625" y="255" class="t-muted" font-size="8" text-anchor="middle">JSON per commit</text>
         </g>
 
-        <g id="node-compare" data-node-id="compare" data-node-label="Compare" tabindex="0" role="button" aria-label="Focus Compare, with merge-base, One run" aria-pressed="false" data-node-kind="backend" data-node-sublabel="with merge-base" data-node-context="One run">
-          <title>Compare · with merge-base · One run</title>
-          <rect x="579" y="93" width="92" height="52" rx="6" class="c-mask"/>
-          <rect x="579" y="93" width="92" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(585 99) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text x="625" y="114" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Compare</text>
-          <text x="625" y="131" class="t-muted" font-size="8" text-anchor="middle">with merge-base</text>
-        </g>
-
-        <g id="node-table" data-node-id="table" data-node-label="Table" tabindex="0" role="button" aria-label="Focus Table, copies, growth, Output" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="copies, growth" data-node-context="Output">
-          <title>Table · copies, growth · Output</title>
-          <rect x="579" y="217" width="92" height="52" rx="6" class="c-mask"/>
-          <rect x="579" y="217" width="92" height="52" rx="6" class="c-frontend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(585 223) scale(0.6875)">
+        <g id="node-text" data-node-id="text" data-node-label="Text" tabindex="0" role="button" aria-label="Focus Text, table, Report" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="table" data-node-context="Report">
+          <title>Text · table · Report</title>
+          <rect x="254" y="341" width="92" height="52" rx="6" class="c-mask"/>
+          <rect x="254" y="341" width="92" height="52" rx="6" class="c-frontend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(260 347) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text x="625" y="238" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Table</text>
-          <text x="625" y="255" class="t-muted" font-size="8" text-anchor="middle">copies, growth</text>
+          <text data-detail-anchor="" x="300" y="362" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Text</text>
+          <text data-detail="context" x="300" y="379" class="t-muted" font-size="8" text-anchor="middle">table</text>
+        </g>
+
+        <g id="node-json" data-node-id="json" data-node-label="JSON" tabindex="0" role="button" aria-label="Focus JSON, --format json, Report" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="--format json" data-node-context="Report">
+          <title>JSON · --format json · Report</title>
+          <rect x="579" y="341" width="92" height="52" rx="6" class="c-mask"/>
+          <rect x="579" y="341" width="92" height="52" rx="6" class="c-frontend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(585 347) scale(0.6875)">
+            <rect x="2" y="3" width="12" height="10" rx="2"/>
+            <path d="M2 6.5h12"/>
+            <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+            <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+          </g>
+          <text data-detail-anchor="" x="625" y="362" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">JSON</text>
+          <text data-detail="context" x="625" y="379" class="t-muted" font-size="8" text-anchor="middle">--format json</text>
         </g>
 
         <!-- Edge labels -->
 
 
+        <g data-detail="context" data-edge-from="record" data-edge-to="compare" data-edge-label="base" data-edge-key="2" data-edge-id="record-compare">
+          <rect x="512.5" y="223" width="30" height="14" rx="3" class="c-mask"/>
+          <text x="527.5" y="233" class="t-muted" font-size="8" text-anchor="middle">base</text>
+        </g>
+        <g data-detail="context" data-edge-from="group" data-edge-to="text" data-edge-label="show" data-edge-key="3" data-edge-id="group-text">
+          <rect x="285" y="212" width="30" height="14" rx="3" class="c-mask"/>
+          <text x="300" y="222" class="t-muted" font-size="8" text-anchor="middle">show</text>
+        </g>
 
 
 
+        <!-- Legend -->
+        
       </svg>

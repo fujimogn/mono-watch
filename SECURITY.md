@@ -9,12 +9,13 @@ fixes.
 
 ## What mono-watch touches
 
-mono-watch only reads. It reads the executable given with `--binary`, the
-base record in `--cache-dir`, and, on Windows, the PDB the executable names or
-the one beside it. It never runs the executable, opens no network
-connection, and starts no other process. The only
-files it writes are its records: one JSON file per commit in `--cache-dir`,
-and the file given with `--json-out`. A record holds function names, sizes,
+mono-watch only reads. It reads the executables and records named on its
+command line (`show <FILE>`, `diff <OLD> <NEW>`, which also reads record
+JSON, `track <FILE>`), the base record in `--cache-dir`, and, on Windows, the
+PDB the executable names or the one beside it. It never runs the executable, opens no network
+connection, and starts no other process. `show` and `diff`
+write nothing. The only files `track` writes are its records: one JSON file
+per commit in `--cache-dir`, and the file given with `--record-out`. A record holds function names, sizes,
 and the build key (`--name`, `--triple`, `--rustc`, `--build-conditions`,
 commits), not file contents.
 

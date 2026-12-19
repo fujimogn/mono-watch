@@ -235,3 +235,23 @@ fn brace_normalization_matches_the_reference() {
         );
     }
 }
+
+/// Long runs of braces, odd and even, with `#<digits>` at their edges.
+#[test]
+fn long_brace_runs_match_the_reference() {
+    for n in 1..40 {
+        let open = "{".repeat(n);
+        let close = "}".repeat(n);
+        for name in [
+            format!("a::{open}closure#{n}{close}"),
+            format!("{open}#{close}x{close}"),
+            format!("b{open}shim:vtable#0{close}#7{open}"),
+        ] {
+            assert_eq!(
+                super::normalize(&name),
+                crate::reference::normalize(&name),
+                "{name:?}"
+            );
+        }
+    }
+}

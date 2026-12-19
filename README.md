@@ -15,9 +15,38 @@ groups the functions of the finished executable by name with the type
 arguments removed, and shows which generic functions have the most copies
 and what grew since the merge-base.
 
-mono-watch is pre-1.0. In 0.1 the command line and the record JSON (schema
-1) are stable; 0.2 will settle the library API. [Quick start](#quick-start)
-watches one executable of your own project.
+```console
+$ cargo install mono-watch
+$ mono-watch show target/release/app --own-crates app --top 3
+mono-watch: app
+  base: none
+  __text 249,768 B  file 532,144 B  in functions 100.0%
+  breakdown: own 3,080 B  other 71,516 B  std 175,172 B  unattributed 0 B
+  top 3 duplicated (2+ copies, by total size)
+       total B  copies   share  name
+        11,068       6    4.4%  core::cell::once::OnceCell::try_init
+         8,336      63    3.3%  core::ptr::drop_glue
+         7,876       7    3.2%  core::slice::sort::unstable::quicksort::quicksort
+  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
+```
+
+The breakdown puts the bytes of your own code against everything else, and
+the table lists the generic functions with the most bytes over all their
+copies. The program is the minimal example further down, built for arm64
+macOS.
+
+| System | Executable | Notes |
+| --- | --- | --- |
+| Linux x86_64, aarch64 | ELF | sizes are `st_size` |
+| macOS arm64 | Mach-O | sizes are approximate (the distance to the next symbol) |
+| Windows x86_64 (MSVC) | PE and its PDB | the release profile needs line tables ([Windows](docs/reference.md#windows)) |
+
+Each system in the table is tested on every change; other targets are not
+tested.
+
+mono-watch is pre-1.0. 0.2 changed the command line (`show`, `diff` and
+`track`) and the library API from 0.1; records written by 0.1 are still read.
+See [migrating from 0.1](CHANGELOG.md#migrating-from-01).
 
 ## See which generic functions cost the most bytes
 
@@ -26,8 +55,10 @@ exists in hundreds of versions. mono-watch counts every copy that has a
 symbol, sums its bytes per group, and splits the text section into your own
 crates, other crates, `std`, and bytes that belong to no function.
 
-![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-light.svg#gh-light-mode-only)
-![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-dark.svg#gh-dark-mode-only)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-dark.svg">
+  <img alt="mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON" src="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-light.svg">
+</picture>
 
 `widen::<u8>` and `widen::<u32>` are two copies of `widen`, and closures
 inside them are grouped the same way. A test builds a
@@ -42,6 +73,17 @@ and growth that no function symbol explains. Records are compared only when
 the target, `rustc` and build conditions match, so a toolchain update starts
 a new series instead of showing a false change.
 
+## Compare two builds, print JSON, narrow the list
+
+- `mono-watch diff OLD NEW` compares two executables, two records, or one of
+  each. When they were built with another `rustc` or other settings, it
+  still compares and says so.
+- `--format json` prints the whole report as one JSON document, with the
+  keys listed in the [reference](docs/reference.md#report-json).
+- `--filter <REGEX>` lists only matching function names, and
+  `--scope own,std,other` only some classes of crate. The totals always
+  count everything.
+
 ## Read Linux, macOS and Windows executables with no extra tool
 
 mono-watch reads ELF (x86_64 and aarch64 Linux) and Mach-O (arm64 macOS) symbol tables,
@@ -52,12 +94,9 @@ profile; see [Windows](docs/reference.md#windows).
 ## Keep it at the end of a project check
 
 mono-watch only reports and never fails a build, so it can run after every
-check. One run on a 13.5 MB executable with 10,637 functions takes 257.5
-million instructions, 29.4% fewer than before 0.1.1, with the same output
-byte for byte ([measured](docs/release/v0-1-1.md#performance)).
-
-![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-light.svg#gh-light-mode-only)
-![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-dark.svg#gh-dark-mode-only)
+check. In 0.2.0, one `track` run on an 8.2 MB executable takes 122.4
+million instructions, 28% fewer than 0.1.1
+([measured](docs/release/v0-2-0.md#performance)).
 
 ### A minimal example
 
@@ -94,10 +133,10 @@ explains each line and the usual fixes.
 
 ## Quick start
 
-1. Install mono-watch:
-   `cargo install --git https://github.com/fujimogn/mono-watch`
-   (add `RUSTFLAGS="-C target-cpu=native"` to build it for the CPU of the
-   machine it runs on)
+1. Install mono-watch: `cargo install mono-watch`. The development version
+   is `cargo install --git https://github.com/fujimogn/mono-watch`. Add
+   `RUSTFLAGS="-C target-cpu=native"` to build it for the CPU of the machine
+   it runs on.
 2. Build your executable in release, unstripped and outside any parent Cargo
    workspace ([why](docs/reference.md#running-it)): `cargo build --release`.
    If your profile strips symbols, build with
@@ -130,6 +169,27 @@ and the date and commit keep their records apart. On Windows, see the
 [PowerShell example](docs/reference.md#windows). See the
 [reference](docs/reference.md) for every option, exit statuses, Windows, and
 what a run costs.
+
+## As a library
+
+The same steps are a Rust API ([docs.rs](https://docs.rs/mono-watch)),
+`mono-watch = "0.2"` in `[dependencies]`. It reads no environment variable
+and no file but those it is given:
+
+```rust
+use mono_watch::{Base, Cache, Conditions, ReadOptions, Record, RenderOptions};
+
+let analysis = mono_watch::analyze_file("target/release/app".as_ref(), &ReadOptions::default())?;
+let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0 (29483883e 2025-08-04)", "");
+let record = Record::new(conditions, "0123abc", analysis);
+Cache::new("records").store(&record)?;
+let mut options = RenderOptions::default();
+options.own_crates = vec!["app".to_owned()];
+print!("{}", mono_watch::render_text(&record, Base::NotGiven, &options));
+```
+
+Errors are one `mono_watch::Error`; `report()` gives the one line the
+command prints.
 
 ## Contributing
 
