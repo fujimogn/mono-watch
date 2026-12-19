@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 use object::{BinaryFormat, Object, ObjectSection};
 use pdb2::FallibleIterator;
 
-use super::{TextSection, counted_functions};
+use super::{SizeSource, TextSection, counted_functions};
+use crate::error::Error;
 
 const TEXT: &str = ".text";
 
-pub(super) fn pdb_path(data: &[u8]) -> Result<Option<String>, String> {
+pub(super) fn pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
     let Ok(file) = object::File::parse(data) else {
         return Ok(None);
     };
@@ -22,24 +23,30 @@ pub(super) fn pdb_path(data: &[u8]) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8_lossy(codeview.path()).into_owned()))
 }
 
-fn codeview<'a>(file: &'a object::File<'a>) -> Result<object::CodeView<'a>, String> {
+fn codeview<'a>(file: &'a object::File<'a>) -> Result<object::CodeView<'a>, Error> {
     file.pdb_info()
-        .map_err(|error| format!("cannot read the CodeView record: {error}"))?
-        .ok_or_else(|| "no PDB named in the executable (built without debug info?)".to_owned())
+        .map_err(|error| Error::Pdb(format!("cannot read the CodeView record: {error}")))?
+        .ok_or_else(|| {
+            Error::Pdb("no PDB named in the executable (built without debug info?)".to_owned())
+        })
 }
 
 /// Whether `pdb` is the one `image` was linked with (same GUID). A PDB from
 /// another link would name functions at wrong addresses.
-pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, String> {
-    let file = object::File::parse(image).map_err(|error| format!("cannot parse: {error}"))?;
+pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, Error> {
+    let file = parse(image)?;
     let codeview = codeview(&file)?;
     let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
     let information = pdb.pdb_information().map_err(pdb_error)?;
     Ok(information.guid.to_bytes_le() == codeview.guid())
 }
 
-fn pdb_error(error: pdb2::Error) -> String {
-    format!("cannot read the PDB: {error}")
+fn pdb_error(error: pdb2::Error) -> Error {
+    Error::Pdb(format!("cannot read the PDB: {error}"))
+}
+
+fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
+    object::File::parse(image).map_err(|error| Error::Parse(format!("cannot parse: {error}")))
 }
 
 /// Lists the counted functions of the `.text` section. Each PDB procedure
@@ -48,30 +55,37 @@ fn pdb_error(error: pdb2::Error) -> String {
 /// symbol. A monomorphized copy is internal to its object file and has no
 /// public symbol, so the executable must be built with debug information
 /// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
-pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, String> {
-    let file = object::File::parse(image).map_err(|error| format!("cannot parse: {error}"))?;
+pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Error> {
+    let file = parse(image)?;
     if file.format() != BinaryFormat::Pe {
-        return Err(format!("not a PE executable: {:?}", file.format()));
+        return Err(Error::Parse(format!(
+            "not a PE executable: {:?}",
+            file.format()
+        )));
     }
     let codeview = codeview(&file)?;
     let section = file
         .sections()
         .find(|s| s.name() == Ok(TEXT))
-        .ok_or_else(|| format!("no {TEXT} section"))?;
+        .ok_or_else(|| Error::NoTextSection(TEXT.to_owned()))?;
     let base = file.relative_address_base();
     let start = section
         .address()
         .checked_sub(base)
-        .ok_or_else(|| format!("{TEXT} section starts below the image base"))?;
+        .ok_or_else(|| Error::Parse(format!("{TEXT} section starts below the image base")))?;
     let size = section.size();
-    let end = start
-        .checked_add(size)
-        .ok_or_else(|| format!("{TEXT} section runs past the end of the address space"))?;
+    let end = start.checked_add(size).ok_or_else(|| {
+        Error::Parse(format!(
+            "{TEXT} section runs past the end of the address space"
+        ))
+    })?;
 
     let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
     let information = pdb.pdb_information().map_err(pdb_error)?;
     if information.guid.to_bytes_le() != codeview.guid() {
-        return Err("the PDB is not the one this executable was linked with".to_owned());
+        return Err(Error::Pdb(
+            "the PDB is not the one this executable was linked with".to_owned(),
+        ));
     }
     let addresses = pdb.address_map().map_err(pdb_error)?;
 
@@ -110,7 +124,7 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Stri
         }
     }
     if let Some(reason) = missing_debug_information(own_objects, own_procedures, all_procedures) {
-        return Err(reason.to_owned());
+        return Err(Error::Pdb(reason.to_owned()));
     }
     let globals = pdb.global_symbols().map_err(pdb_error)?;
     let mut iter = globals.iter();
@@ -130,7 +144,7 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, Stri
         .into_iter()
         .map(|(rva, (length, name, function))| (base + rva, length, Cow::Owned(name), function))
         .collect();
-    counted_functions(symbols, TEXT, size, base + end)
+    counted_functions(symbols, TEXT, SizeSource::PdbLength, size, base + end)
 }
 
 /// The reason to stop when the PDB cannot name the copies: the executable's
@@ -153,7 +167,7 @@ fn missing_debug_information(
 }
 
 /// CodeView names a copy `app::widen<u8>`; the demangled form that
-/// [`crate::group_key`] strips is `app::widen::<u8>`. A `<` right after a name
+/// `group_key` strips is `app::widen::<u8>`. A `<` right after a name
 /// starts type arguments there; one at the start or after `::` or a space
 /// opens a qualified path (`<A as B>::f`) and stays.
 fn turbofish(name: &str) -> String {

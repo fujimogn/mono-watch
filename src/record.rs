@@ -1,69 +1,117 @@
-//! The recorded result of one executable, its cache path and its report.
+//! The recorded result of one executable and the directory that keeps it.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::error::{Error, IoOperation};
 use crate::read::{Analysis, Group};
 
 const SCHEMA: u64 = 1;
 
-/// One analysis with the conditions it was built under.
+/// What an executable was built under. Records are compared only when all
+/// four are the same.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Record {
+#[non_exhaustive]
+pub struct Conditions {
+    /// The name of the executable in the report and the record path.
     pub name: String,
     pub triple: String,
+    /// The `rustc` version, best the whole `rustc -V` line, so two nightlies
+    /// of one version are told apart.
     pub rustc: String,
-    /// Free text that names everything that changes code generation
+    /// Free text that names everything else that changes code generation
     /// (profile, features, rustflags, target CPU). Its hash is part of the
-    /// cache path, so records built differently are never compared.
+    /// record path, so records built differently are never compared.
     pub build_conditions: String,
-    pub head: String,
+}
+
+impl Conditions {
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        triple: impl Into<String>,
+        rustc: impl Into<String>,
+        build_conditions: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            triple: triple.into(),
+            rustc: rustc.into(),
+            build_conditions: build_conditions.into(),
+        }
+    }
+
+    /// FNV-1a 64 of the build conditions as 16 hex digits, the same on every
+    /// Rust version.
+    #[must_use]
+    pub fn build_key(&self) -> String {
+        build_key(&self.build_conditions)
+    }
+}
+
+/// One analysis with the conditions and the commit it was built from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct Record {
+    pub conditions: Conditions,
+    /// The commit (or any other label) the executable was built from.
+    pub commit: String,
     pub analysis: Analysis,
 }
 
 impl Record {
     #[must_use]
-    pub fn to_json(&self) -> Value {
+    pub fn new(conditions: Conditions, commit: impl Into<String>, analysis: Analysis) -> Self {
+        Self {
+            conditions,
+            commit: commit.into(),
+            analysis,
+        }
+    }
+
+    /// The record as a `serde_json::Value`, the form 0.1 wrote through.
+    #[cfg(test)]
+    pub(crate) fn to_json(&self) -> Value {
         let a = &self.analysis;
-        json!({
+        let c = &self.conditions;
+        serde_json::json!({
             "schema": SCHEMA,
-            "name": self.name,
-            "triple": self.triple,
-            "rustc": self.rustc,
-            "build_conditions": self.build_conditions,
-            "build_key": build_key(&self.build_conditions),
-            "head": self.head,
+            "name": c.name,
+            "triple": c.triple,
+            "rustc": c.rustc,
+            "build_conditions": c.build_conditions,
+            "build_key": c.build_key(),
+            "head": self.commit,
             "section": a.section,
             "text_bytes": a.text_bytes,
             "file_bytes": a.file_bytes,
             "counted_bytes": a.counted_bytes,
-            "groups": a.groups.iter().map(|g| json!({
+            "groups": a.groups.iter().map(|g| serde_json::json!({
                 "key": g.key, "crate": g.krate, "copies": g.copies, "bytes": g.bytes,
             })).collect::<Vec<_>>(),
         })
     }
 
-    /// The record as JSON text, the same bytes as `to_json` serialized by
-    /// `serde_json` with its `preserve_order` feature off (the default),
-    /// which writes the keys of a map sorted.
+    /// The record JSON (schema 1): one object, keys sorted, no whitespace.
+    /// 0.1 wrote and reads the same text.
     ///
-    /// Written directly, without building a `Value` per group. The keys are
-    /// in the order `serde_json` writes a map (sorted), and strings go
+    /// Written directly, without building a `Value` per group; strings go
     /// through `serde_json`'s own escaping.
     #[must_use]
     pub fn to_json_string(&self) -> String {
         let a = &self.analysis;
+        let c = &self.conditions;
         let mut out: Vec<u8> = Vec::with_capacity(256 + 96 * a.groups.len());
         let text = |out: &mut Vec<u8>, key: &str, value: &str| {
             let _ = write!(out, "\"{key}\":");
             serde_json::to_writer(&mut *out, value).expect("a string always serializes");
         };
         out.push(b'{');
-        text(&mut out, "build_conditions", &self.build_conditions);
+        text(&mut out, "build_conditions", &c.build_conditions);
         out.push(b',');
-        text(&mut out, "build_key", &build_key(&self.build_conditions));
+        text(&mut out, "build_key", &c.build_key());
         let _ = write!(
             out,
             ",\"counted_bytes\":{},\"file_bytes\":{},\"groups\":[",
@@ -84,22 +132,42 @@ impl Record {
             out.push(b'}');
         }
         out.extend_from_slice(b"],");
-        text(&mut out, "head", &self.head);
+        text(&mut out, "head", &self.commit);
         out.push(b',');
-        text(&mut out, "name", &self.name);
+        text(&mut out, "name", &c.name);
         out.push(b',');
-        text(&mut out, "rustc", &self.rustc);
+        text(&mut out, "rustc", &c.rustc);
         let _ = write!(out, ",\"schema\":{SCHEMA},");
         text(&mut out, "section", &a.section);
         let _ = write!(out, ",\"text_bytes\":{},", a.text_bytes);
-        text(&mut out, "triple", &self.triple);
+        text(&mut out, "triple", &c.triple);
         out.push(b'}');
         String::from_utf8(out).expect("JSON written from strings is UTF-8")
     }
 
+    /// Writes the record JSON to `path` through a file beside it and a
+    /// rename, so a reader never sees half a record. Missing directories are
+    /// created.
+    ///
     /// # Errors
-    /// Returns a reason when the value is not a schema 1 record.
-    pub fn from_json(value: &Value) -> Result<Self, String> {
+    /// [`Error::Io`] when the directory or the file cannot be written.
+    pub fn write_to(&self, path: &Path) -> Result<(), Error> {
+        write_atomic(path, &self.to_json_string())
+    }
+
+    /// Reads a record JSON (schema 1), as [`Record::to_json_string`] writes
+    /// it and 0.1 wrote it.
+    ///
+    /// # Errors
+    /// [`Error::Record`] when the text is not JSON or not a valid schema 1
+    /// record.
+    pub fn from_json_str(text: &str) -> Result<Self, Error> {
+        let value: Value =
+            serde_json::from_str(text).map_err(|error| Error::Record(error.to_string()))?;
+        Self::from_json(&value).map_err(Error::Record)
+    }
+
+    fn from_json(value: &Value) -> Result<Self, String> {
         if value["schema"].as_u64() != Some(SCHEMA) {
             return Err("record schema is not 1".to_owned());
         }
@@ -146,13 +214,16 @@ impl Record {
             ));
         }
         Ok(Self {
-            name: text("name")?,
-            triple: text("triple")?,
-            rustc: text("rustc")?,
-            build_conditions: text("build_conditions")?,
-            head: text("head")?,
+            conditions: Conditions {
+                name: text("name")?,
+                triple: text("triple")?,
+                rustc: text("rustc")?,
+                build_conditions: text("build_conditions")?,
+            },
+            commit: text("head")?,
             analysis: Analysis {
                 section: text("section")?,
+                size_source: None,
                 text_bytes,
                 file_bytes: number(value, "file_bytes")?,
                 counted_bytes,
@@ -160,17 +231,69 @@ impl Record {
             },
         })
     }
+}
 
+/// A directory of records, one JSON file per executable, conditions and
+/// commit. The caller chooses the directory; nothing is read from the
+/// environment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Cache {
+    dir: PathBuf,
+}
+
+/// What [`Cache::load`] found.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Lookup {
+    Found(Record),
+    /// No record of the commit under the same conditions.
+    Missing,
+    /// A record exists but cannot be used (broken file, other schema).
+    Unreadable(Error),
+}
+
+impl Cache {
     #[must_use]
-    pub fn cache_path(&self, cache_dir: &Path) -> PathBuf {
-        cache_path(
-            cache_dir,
-            &self.name,
-            &self.triple,
-            &self.rustc,
-            &self.build_conditions,
-            &self.head,
-        )
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// `<dir>/<triple>/<rustc>/<build key>/<name>/<commit>.json`, each part
+    /// with every character other than ASCII letters, digits, `.`, `-` and
+    /// `_` written as `_`. 0.1 used the same path.
+    #[must_use]
+    pub fn path(&self, conditions: &Conditions, commit: &str) -> PathBuf {
+        self.dir
+            .join(component(&conditions.triple))
+            .join(component(&conditions.rustc))
+            .join(conditions.build_key())
+            .join(component(&conditions.name))
+            .join(format!("{}.json", component(commit)))
+    }
+
+    /// Writes the record to its path (see [`Cache::path`]) atomically and
+    /// returns the path.
+    ///
+    /// # Errors
+    /// [`Error::Io`] when the directory or the file cannot be written.
+    pub fn store(&self, record: &Record) -> Result<PathBuf, Error> {
+        let path = self.path(&record.conditions, &record.commit);
+        record.write_to(&path)?;
+        Ok(path)
+    }
+
+    /// Reads the record of `commit` under `conditions`.
+    #[must_use]
+    pub fn load(&self, conditions: &Conditions, commit: &str) -> Lookup {
+        let path = self.path(conditions, commit);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match Record::from_json_str(&text) {
+                Ok(record) => Lookup::Found(record),
+                Err(error) => Lookup::Unreadable(error),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Lookup::Missing,
+            Err(error) => Lookup::Unreadable(Error::io(IoOperation::Read, &path, error)),
+        }
     }
 }
 
@@ -179,10 +302,10 @@ impl Record {
 ///
 /// # Errors
 /// Returns a one-line reason when the directory or file cannot be written.
-pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            .map_err(|e| Error::io(IoOperation::CreateDirectory, parent, e))?;
     }
     // Each writer has its own partial file, so two runs recording the same
     // commit at once (two worktrees, say) do not truncate each other.
@@ -190,10 +313,9 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let partial = path.with_extension(format!("json.{}.{unique}.partial", std::process::id()));
     let result = std::fs::write(&partial, text)
-        .map_err(|e| format!("cannot write {}: {e}", partial.display()))
+        .map_err(|e| Error::io(IoOperation::Write, &partial, e))
         .and_then(|()| {
-            std::fs::rename(&partial, path)
-                .map_err(|e| format!("cannot write {}: {e}", path.display()))
+            std::fs::rename(&partial, path).map_err(|e| Error::io(IoOperation::Write, path, e))
         });
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
@@ -203,32 +325,13 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 
 /// FNV-1a 64 of the build conditions as 16 hex digits. Stable across Rust
 /// versions, unlike `DefaultHasher`.
-#[must_use]
-pub fn build_key(conditions: &str) -> String {
+fn build_key(conditions: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in conditions.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
-}
-
-/// `<dir>/<triple>/<rustc>/<build key>/<name>/<commit>.json`.
-#[must_use]
-pub fn cache_path(
-    cache_dir: &Path,
-    name: &str,
-    triple: &str,
-    rustc: &str,
-    build_conditions: &str,
-    commit: &str,
-) -> PathBuf {
-    cache_dir
-        .join(component(triple))
-        .join(component(rustc))
-        .join(build_key(build_conditions))
-        .join(component(name))
-        .join(format!("{}.json", component(commit)))
 }
 
 fn component(text: &str) -> String {

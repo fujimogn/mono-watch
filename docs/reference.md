@@ -90,10 +90,12 @@ usage error (exit status 64). `--help` and `--version` count only where an
 option is expected.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
-`analyze_pe` for bytes already read) takes the executable, `cache_path` takes
-the cache directory, name, triple, `rustc` version, build conditions and
-commit, and `render` takes the base record, the two list lengths and your
-crate names. Nothing is read from the environment here either.
+`analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
+`Cache::new` takes the record directory, `Conditions::new` takes the name,
+triple, `rustc` version and build conditions, and `render_text` takes the
+record, the `Base` to compare with and `RenderOptions`. Every error is a
+`mono_watch::Error`, whose `Display` is the one-line reason the command line
+prints. Nothing is read from the environment here either.
 
 The build of the executable is configured outside mono-watch, by its caller:
 on Windows the release profile needs line tables (see [Windows](#windows)),

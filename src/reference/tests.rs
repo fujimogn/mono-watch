@@ -116,7 +116,7 @@ fn group_key_matches_the_reference_on_real_symbol_shapes() {
         "memcpy",
         "",
     ] {
-        assert_eq!(crate::group_key(raw), group_key(raw), "{raw}");
+        assert_eq!(crate::group::group_key(raw), group_key(raw), "{raw}");
     }
 }
 
@@ -124,20 +124,20 @@ fn group_key_matches_the_reference_on_real_symbol_shapes() {
 fn this_test_binary_reads_and_groups_as_before() {
     let path = std::env::current_exe().expect("test binary");
     let data = std::fs::read(&path).expect("read the test binary");
-    if crate::pe_pdb_path(&data).expect("CodeView").is_some() {
+    if crate::read::pe_pdb_path(&data).expect("CodeView").is_some() {
         // A Windows test binary keeps its symbols in the PDB; the reference
         // here covers ELF and Mach-O, and the PDB path shares the grouping.
         return;
     }
     let before = text_section(&data).expect("reference text section");
-    let after = crate::text_section(&data).expect("text section");
+    let after = crate::read::text_section(&data).expect("text section");
     assert_eq!(after, before);
     assert!(before.functions.len() > 1_000, "a real executable");
     let differing: Vec<&str> = before
         .functions
         .iter()
         .map(|f| f.name.as_str())
-        .filter(|name| crate::group_key(name) != group_key(name))
+        .filter(|name| crate::group::group_key(name) != group_key(name))
         .collect();
     assert!(differing.is_empty(), "keys differ for {differing:?}");
     let analysis = crate::analyze(&data).expect("analyze");
@@ -193,16 +193,17 @@ fn json_matches_the_value_output_on_awkward_strings() {
             .collect();
         let analysis = Analysis {
             section: text(),
+            size_source: None,
             text_bytes: u64::MAX,
             file_bytes: 0,
             counted_bytes: 60,
             groups,
         };
         let mut record = record(&text(), analysis);
-        record.triple = text();
-        record.rustc = text();
-        record.build_conditions = text();
-        record.head = text();
+        record.conditions.triple = text();
+        record.conditions.rustc = text();
+        record.conditions.build_conditions = text();
+        record.commit = text();
         assert_eq!(record.to_json_string(), json(&record), "case {case}");
     }
     // No group at all is an empty array.
@@ -210,6 +211,7 @@ fn json_matches_the_value_output_on_awkward_strings() {
         "x",
         Analysis {
             section: ".text".to_owned(),
+            size_source: None,
             text_bytes: 0,
             file_bytes: 0,
             counted_bytes: 0,
@@ -220,12 +222,14 @@ fn json_matches_the_value_output_on_awkward_strings() {
 }
 
 fn record(name: &str, analysis: Analysis) -> Record {
-    Record {
-        name: name.to_owned(),
-        triple: "x86_64-unknown-linux-gnu".to_owned(),
-        rustc: "1.100.1".to_owned(),
-        build_conditions: "profile=release\n".to_owned(),
-        head: "0123456789abcdef".to_owned(),
+    Record::new(
+        crate::Conditions::new(
+            name,
+            "x86_64-unknown-linux-gnu",
+            "1.100.1",
+            "profile=release\n",
+        ),
+        "0123456789abcdef",
         analysis,
-    }
+    )
 }

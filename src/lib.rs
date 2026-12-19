@@ -1,14 +1,26 @@
 //! Reports how much machine code each generic function produces in a built
-//! Rust executable, and how that changed against a recorded baseline.
+//! Rust executable, and how that changed against another build.
 //!
 //! The crate knows nothing about the repository that uses it: the caller
-//! builds the executable and passes the paths, the cache directory and the
-//! build conditions.
+//! builds the executable and passes the paths, the record directory and the
+//! build conditions. It reads no environment variable and no configuration
+//! file.
 //!
-//! In 0.1 the stable interface is the command line and the record JSON
-//! (schema 1). The library types may change while the version is 0.x.
+//! ```no_run
+//! use mono_watch::{Base, Cache, Conditions, ReadOptions, Record, RenderOptions};
+//!
+//! let analysis = mono_watch::analyze_file("target/release/app".as_ref(), &ReadOptions::default())?;
+//! let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0", "");
+//! let record = Record::new(conditions, "0123abc", analysis);
+//! Cache::new("records").store(&record)?;
+//! let mut options = RenderOptions::default();
+//! options.own_crates = vec!["app".to_owned()];
+//! print!("{}", mono_watch::render_text(&record, Base::None, &options));
+//! # Ok::<(), mono_watch::Error>(())
+//! ```
 
 mod compare;
+mod error;
 mod group;
 mod read;
 mod record;
@@ -16,11 +28,8 @@ mod record;
 mod reference;
 mod report;
 
-pub use compare::{Change, Comparison, compare};
-pub use group::{crate_of, group_key};
-pub use read::{
-    Analysis, Function, Group, TextSection, analyze, analyze_file, analyze_pe, pe_pdb_path,
-    text_section,
-};
-pub use record::{Record, build_key, cache_path, write_atomic};
-pub use report::{Baseline, Breakdown, breakdown, render};
+pub use compare::{Change, ChangeStatus, Comparison, compare};
+pub use error::{Error, IoOperation};
+pub use read::{Analysis, Group, ReadOptions, SizeSource, analyze, analyze_file, analyze_pe};
+pub use record::{Cache, Conditions, Lookup, Record};
+pub use report::{Base, Breakdown, RenderOptions, breakdown, render_text};

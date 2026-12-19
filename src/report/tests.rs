@@ -1,7 +1,7 @@
-use super::{Baseline, breakdown, render};
+use super::{Base, RenderOptions, breakdown, render_text};
 use crate::compare::compare;
 use crate::read::{Analysis, Group};
-use crate::record::Record;
+use crate::record::{Conditions, Record};
 
 fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {
     let groups: Vec<Group> = groups
@@ -13,20 +13,18 @@ fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {
             bytes,
         })
         .collect();
-    Record {
-        name: "app".to_owned(),
-        triple: "aarch64-apple-darwin".to_owned(),
-        rustc: "1.100.1".to_owned(),
-        build_conditions: conditions.to_owned(),
-        head: "0123456789abcdef".to_owned(),
-        analysis: Analysis {
+    Record::new(
+        Conditions::new("app", "aarch64-apple-darwin", "1.100.1", conditions),
+        "0123456789abcdef",
+        Analysis {
             section: "__text".to_owned(),
+            size_source: None,
             text_bytes: text,
             file_bytes: text * 2,
             counted_bytes: groups.iter().map(|g| g.bytes).sum(),
             groups,
         },
-    }
+    )
 }
 
 #[test]
@@ -34,15 +32,13 @@ fn report_shows_increases_unattributed_and_copies() {
     let base = record("c", 1_000, &[("a::f", 2, 600), ("a::gone", 1, 50)]);
     let head = record("c", 1_200, &[("a::f", 3, 900), ("a::new", 1, 40)]);
     let comparison = compare(&base.analysis, &head.analysis);
-    let text = render(
+    let text = render_text(
         &head,
-        Baseline::Found {
+        Base::Found {
             commit: "feedfacecafe",
             comparison: &comparison,
         },
-        20,
-        5,
-        &["a".to_owned()],
+        &options(&["a".to_owned()]),
     );
     assert!(text.contains("base feedfacec (merge-base)"), "{text}");
     assert!(text.contains("__text 1,200 B (+200 B, +20.0%)"), "{text}");
@@ -63,14 +59,12 @@ fn report_shows_increases_unattributed_and_copies() {
 #[test]
 fn report_without_base_shows_absolute_values_only() {
     let head = record("c", 1_200, &[("a::f", 3, 900)]);
-    let text = render(
+    let text = render_text(
         &head,
-        Baseline::Missing {
+        Base::Missing {
             commit: "feedfacecafe",
         },
-        20,
-        5,
-        &[],
+        &options(&[]),
     );
     assert!(
         text.contains("no base (no record for merge-base feedfacec)"),
@@ -89,7 +83,7 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
     for group in &mut head.analysis.groups {
         group.krate = crate::group::crate_of(&group.key);
     }
-    let split = breakdown(&head.analysis, &["mine".to_owned()]);
+    let split = breakdown(&head.analysis, &options(&["mine".to_owned()]));
     assert_eq!(
         (
             split.own,
@@ -103,12 +97,12 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
         split.own + split.dependencies + split.standard + split.unattributed,
         1_000
     );
-    let text = render(&head, Baseline::NoMergeBase, 20, 5, &["mine".to_owned()]);
+    let text = render_text(&head, Base::None, &options(&["mine".to_owned()]));
     assert!(
         text.contains("breakdown: own 300 B  deps 200 B  std 100 B  unattributed 400 B"),
         "{text}"
     );
-    let unknown = render(&head, Baseline::NoMergeBase, 20, 5, &[]);
+    let unknown = render_text(&head, Base::None, &options(&[]));
     assert!(
         unknown.contains("own (not given, counted as deps)  deps 500 B"),
         "{unknown}"
@@ -118,15 +112,13 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
 #[test]
 fn report_names_why_the_base_is_unusable() {
     let head = record("c", 1_200, &[("a::f", 3, 900)]);
-    let text = render(
+    let text = render_text(
         &head,
-        Baseline::Unreadable {
+        Base::Unreadable {
             commit: "feedfacecafe",
-            reason: "record schema is not 1",
+            error: &crate::Error::Record("record schema is not 1".to_owned()),
         },
-        20,
-        5,
-        &[],
+        &options(&[]),
     );
     assert!(
         text.contains(
@@ -134,6 +126,51 @@ fn report_names_why_the_base_is_unusable() {
         ),
         "{text}"
     );
-    let none = render(&head, Baseline::NoMergeBase, 20, 5, &[]);
+    let none = render_text(&head, Base::None, &options(&[]));
     assert!(none.contains("no base (no merge-base)"), "{none}");
+}
+
+fn options(own: &[String]) -> RenderOptions {
+    RenderOptions {
+        own_crates: own.to_vec(),
+        ..RenderOptions::default()
+    }
+}
+
+#[test]
+fn zero_rows_means_every_row() {
+    let base = record("c", 10_000, &[]);
+    let groups: Vec<(String, u64, u64)> =
+        (0..30).map(|i| (format!("a::f{i:02}"), 2, 100)).collect();
+    let refs: Vec<(&str, u64, u64)> = groups
+        .iter()
+        .map(|(k, c, b)| (k.as_str(), *c, *b))
+        .collect();
+    let head = record("c", 10_000, &refs);
+    let comparison = compare(&base.analysis, &head.analysis);
+    let found = Base::Found {
+        commit: "feedfacecafe",
+        comparison: &comparison,
+    };
+    let rows = |text: &str| text.lines().filter(|l| l.contains("a::f")).count();
+    let default = render_text(&head, found, &RenderOptions::default());
+    assert_eq!(rows(&default), 20 + 5, "{default}");
+    assert!(default.contains("  top 20 duplicated"), "{default}");
+    assert!(default.contains("  top 5 increases"), "{default}");
+    let all = RenderOptions {
+        top: 0,
+        top_increase: 0,
+        ..RenderOptions::default()
+    };
+    let text = render_text(&head, found, &all);
+    assert_eq!(rows(&text), 30 + 30, "{text}");
+    assert!(text.contains("  all duplicated"), "{text}");
+    assert!(text.contains("  all increases"), "{text}");
+}
+
+#[test]
+fn render_options_default_to_the_command_line_defaults() {
+    let options = RenderOptions::default();
+    assert_eq!((options.top, options.top_increase), (20, 5));
+    assert!(options.own_crates.is_empty());
 }

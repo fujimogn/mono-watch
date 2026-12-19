@@ -146,3 +146,59 @@ fn readable_names_with_type_arguments_group_like_demangled_ones() {
         group_key("app::widen::<u32>")
     );
 }
+
+/// xorshift64*: a fixed seed makes every failure reproducible.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        usize::try_from(self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) % bound as u64).expect("index")
+    }
+}
+
+#[test]
+fn arbitrary_symbol_names_never_panic() {
+    const PIECES: &[&str] = &[
+        "<",
+        ">",
+        "::",
+        " as ",
+        "&",
+        "mut ",
+        "dyn ",
+        "[",
+        "]",
+        ";",
+        "(",
+        ")",
+        "->",
+        "{",
+        "}",
+        "#1",
+        "closure",
+        "a",
+        "b::c",
+        "u8",
+        "$LT$",
+        "$GT$",
+        "_ZN",
+        "_R",
+        "E",
+        "17h0123456789abcdef",
+        "\u{fffd}",
+        " ",
+    ];
+    let mut rng = Rng(42);
+    for _ in 0..20_000 {
+        let mut name = String::new();
+        for _ in 0..rng.below(24) {
+            name.push_str(PIECES[rng.below(PIECES.len())]);
+        }
+        let key = group_key(&name);
+        let _ = crate_of(&key);
+        let _ = crate_of(&name);
+    }
+}

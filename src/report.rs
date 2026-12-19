@@ -3,26 +3,27 @@
 use std::fmt::Write as _;
 
 use crate::compare::Comparison;
+use crate::error::Error;
 use crate::read::Analysis;
 use crate::record::Record;
 
-/// What is known about the base commit's record.
+/// What is known about the record to compare with.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-pub enum Baseline<'a> {
-    /// The caller found no merge-base commit.
-    NoMergeBase,
+pub enum Base<'a> {
+    /// No base was asked for.
+    None,
     /// No record of the commit under the same conditions.
     Missing { commit: &'a str },
     /// A record exists but cannot be used (broken file, other schema).
-    Unreadable { commit: &'a str, reason: &'a str },
+    Unreadable { commit: &'a str, error: &'a Error },
     Found {
         commit: &'a str,
         comparison: &'a Comparison,
     },
 }
 
-impl Baseline<'_> {
+impl Base<'_> {
     fn comparison(&self) -> Option<&Comparison> {
         match self {
             Self::Found { comparison, .. } => Some(comparison),
@@ -31,35 +32,68 @@ impl Baseline<'_> {
     }
 }
 
+/// What the report shows. Build it from `RenderOptions::default()` and set
+/// the fields you need; new fields come with a default.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct RenderOptions {
+    /// Rows in the table of duplicated functions; 0 shows every row.
+    pub top: usize,
+    /// Rows in the table of increases; 0 shows every row.
+    pub top_increase: usize,
+    /// Crates counted as the caller's own, with `-` written as `_`.
+    pub own_crates: Vec<String>,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            top: 20,
+            top_increase: 5,
+            own_crates: Vec::new(),
+        }
+    }
+}
+
+/// `top <n>`, or `all` when `n` is 0.
+fn count_label(n: usize) -> String {
+    if n == 0 {
+        "all".to_owned()
+    } else {
+        format!("top {n}")
+    }
+}
+
+/// `n` rows, or every row when `n` is 0.
+fn rows(n: usize) -> usize {
+    if n == 0 { usize::MAX } else { n }
+}
+
 /// Renders the human report of one executable.
 #[must_use]
-pub fn render(
-    head: &Record,
-    baseline: Baseline<'_>,
-    top: usize,
-    top_increase: usize,
-    own_crates: &[String],
-) -> String {
+pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
+    let (top, top_increase) = (options.top, options.top_increase);
     let a = &head.analysis;
     let mut out = String::new();
-    let comparison = baseline.comparison();
-    let base_text = match baseline {
-        Baseline::Found { commit, .. } => format!("base {} (merge-base)", short(commit)),
-        Baseline::Missing { commit } => {
+    let comparison = base.comparison();
+    let base_text = match base {
+        Base::Found { commit, .. } => format!("base {} (merge-base)", short(commit)),
+        Base::Missing { commit } => {
             format!("no base (no record for merge-base {})", short(commit))
         }
-        Baseline::Unreadable { commit, reason } => {
+        Base::Unreadable { commit, error } => {
             format!(
-                "no base (record for merge-base {} is unreadable: {reason})",
+                "no base (record for merge-base {} is unreadable: {error})",
                 short(commit)
             )
         }
-        Baseline::NoMergeBase => "no base (no merge-base)".to_owned(),
+        Base::None => "no base (no merge-base)".to_owned(),
     };
+    let c = &head.conditions;
     let _ = writeln!(
         out,
         "mono-watch: {} ({}, rustc {})  {base_text}",
-        head.name, head.triple, head.rustc
+        c.name, c.triple, c.rustc
     );
     let delta = comparison.map_or(String::new(), |c| {
         format!(
@@ -76,8 +110,8 @@ pub fn render(
         bytes(a.file_bytes),
         ratio(a.counted_bytes, a.text_bytes)
     );
-    let split = breakdown(a, own_crates);
-    let own = if own_crates.is_empty() {
+    let split = breakdown(a, options);
+    let own = if options.own_crates.is_empty() {
         "own (not given, counted as deps)".to_owned()
     } else {
         format!("own {} B", bytes(split.own))
@@ -90,12 +124,12 @@ pub fn render(
         bytes(split.unattributed)
     );
     if let Some(c) = comparison {
-        let _ = writeln!(out, "  top increases {top_increase}");
+        let _ = writeln!(out, "  {} increases", count_label(top_increase));
         let increases: Vec<_> = c
             .changes
             .iter()
             .filter(|x| x.delta() > 0)
-            .take(top_increase)
+            .take(rows(top_increase))
             .collect();
         if increases.is_empty() {
             let _ = writeln!(out, "    (no function grew)");
@@ -126,13 +160,17 @@ pub fn render(
             signed_bytes(c.unattributed_delta)
         );
     }
-    let _ = writeln!(out, "  top {top} duplicated (2+ copies, by total size)");
+    let _ = writeln!(
+        out,
+        "  {} duplicated (2+ copies, by total size)",
+        count_label(top)
+    );
     let _ = writeln!(
         out,
         "    {:>10}  {:>6}  {:>6}  name",
         "total B", "copies", "share"
     );
-    for group in a.groups.iter().filter(|g| g.copies > 1).take(top) {
+    for group in a.groups.iter().filter(|g| g.copies > 1).take(rows(top)) {
         let _ = writeln!(
             out,
             "    {:>10}  {:>6}  {:>5.1}%  {}",
@@ -191,6 +229,7 @@ fn ratio(part: u64, whole: u64) -> f64 {
 /// Text bytes split by where the code comes from. The four parts add up to
 /// the text section.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Breakdown {
     /// Groups whose crate is one of the caller's own crates.
     pub own: u64,
@@ -201,8 +240,11 @@ pub struct Breakdown {
     pub unattributed: u64,
 }
 
+/// Splits the text section of `analysis` by where the code comes from, with
+/// the own crates of `options`.
 #[must_use]
-pub fn breakdown(analysis: &Analysis, own_crates: &[String]) -> Breakdown {
+pub fn breakdown(analysis: &Analysis, options: &RenderOptions) -> Breakdown {
+    let own_crates = &options.own_crates;
     let mut split = Breakdown {
         unattributed: analysis.unattributed_bytes(),
         ..Breakdown::default()

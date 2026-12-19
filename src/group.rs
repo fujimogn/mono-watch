@@ -9,13 +9,14 @@ use std::fmt::Write as _;
 /// arguments, so every copy of one generic function shares one key in both
 /// the v0 and the legacy mangling, and in readable names with `::<` type
 /// arguments. Other symbols are returned unchanged.
+#[cfg(test)]
 #[must_use]
-pub fn group_key(raw: &str) -> String {
+pub(crate) fn group_key(raw: &str) -> String {
     Keys::default().key(raw).to_owned()
 }
 
 /// Buffers reused across many [`group_key`] calls, so one key costs no
-/// allocation beyond the returned `String`.
+/// allocation.
 #[derive(Default)]
 pub(crate) struct Keys {
     demangled: String,
@@ -61,7 +62,7 @@ impl Keys {
 /// `Self` (`<(A, B) as Tr>`) counts toward the crate of its first element
 /// unless that element is a primitive, in which case the trait decides.
 #[must_use]
-pub fn crate_of(key: &str) -> String {
+pub(crate) fn crate_of(key: &str) -> String {
     if key.starts_with(['[', '(', '&', '*']) {
         // Inherent methods of slices, arrays, tuples and pointers live in core.
         return "std".to_owned();
