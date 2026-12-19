@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
+mod v0;
+
 /// Returns the grouping key of a raw (already de-prefixed) symbol name.
 ///
 /// Rust symbols are demangled without the hash and then lose their type
@@ -23,6 +25,7 @@ pub(crate) struct Keys {
     braces: String,
     key: String,
     frames: Vec<Frame>,
+    seen: Vec<v0::Seen>,
 }
 
 impl Keys {
@@ -33,18 +36,25 @@ impl Keys {
             braces,
             key,
             frames,
+            seen,
         } = self;
-        // A name that does not demangle (a Windows PDB procedure, which is
+        // A v0 symbol is written without the type argument lists that are
+        // stripped below; other Rust symbols take the full demangling. A
+        // name that does not demangle (a Windows PDB procedure, which is
         // already readable) is normalized the same way; C symbols have
         // nothing to normalize.
-        let name = match rustc_demangle::try_demangle(raw) {
-            Ok(symbol) => {
-                demangled.clear();
-                // The alternate form leaves out the hash.
-                let _ = write!(demangled, "{symbol:#}");
-                demangled.as_str()
+        let name = if v0::demangle(raw, demangled, seen) {
+            demangled.as_str()
+        } else {
+            match rustc_demangle::try_demangle(raw) {
+                Ok(symbol) => {
+                    demangled.clear();
+                    // The alternate form leaves out the hash.
+                    let _ = write!(demangled, "{symbol:#}");
+                    demangled.as_str()
+                }
+                Err(_) => raw,
             }
-            Err(_) => raw,
         };
         normalize_braces(name, braces);
         strip_type_arguments(braces, key, frames);
