@@ -1,0 +1,147 @@
+# mono-watch reference
+
+How to read the table, every option, Windows, and what a run costs. The
+[README](../README.md) has the short version.
+
+## Reading the output
+
+| Line | Meaning |
+| --- | --- |
+| header | executable name, target, `rustc`, and the base it is compared with |
+| `__text` / `.text` | size of the text section, change from the base, file size, share counted as functions |
+| `breakdown` | own crates (`--own-crates`), dependencies, `std`/`core`/`alloc`, unattributed bytes |
+| `top increases` | functions that grew most since the base; `[NEW]` did not exist there; `[DEL]` counts removed functions |
+| `[inlined or unattributed]` | growth of the text section that no function symbol explains |
+| `top duplicated` | groups with 2 or more copies, largest total first: total bytes, copies, share of the text section, name |
+
+A group with many copies and a large total is the place to look. Common fixes
+are moving the non-generic body into an inner function, taking `&dyn Trait`
+instead of `impl Trait`, or reducing the number of types a function is called
+with.
+
+Function sizes are `st_size` on ELF, cut at the next symbol, and approximate on
+Mach-O (the distance to the next symbol). ELF mapping symbols on aarch64 (`$x`,
+`$d`) are not supported yet; reading aarch64 Linux executables is outside the
+tested range.
+
+A function that the compiler inlined everywhere has no symbol of its own, so
+its copies are outside every count in the table; their bytes show up inside
+the functions that call them, and growth from them appears as
+`[inlined or unattributed]`. To count them, use `-Zprint-mono-items` on
+nightly or `cargo llvm-lines`.
+
+## Running it
+
+Build the executable outside any parent Cargo workspace (or give it its own
+`[workspace]` table). Inside a parent workspace, `cargo build` joins that
+workspace: the executable lands in the parent's `target` directory and is
+built with the parent's profile and lock, not the ones you meant to watch.
+
+Pass the executable **before it is stripped**. mono-watch needs the symbol
+table; a stripped executable is reported as `no function symbols ...
+(stripped executable?)` with exit status 2. If your profile sets
+`strip = true` or `strip = "symbols"`, build a copy with
+`CARGO_PROFILE_RELEASE_STRIP=none`, or point mono-watch at the unstripped file
+your packaging step starts from.
+
+Exit status: 0 on success, 2 when the executable cannot be analyzed (one
+line on stderr), 64 on a usage error. A record that cannot be written is a
+note in the table, not a failure.
+
+Records are compared only when the target, `rustc` and build conditions are
+the same, so a toolchain update starts a new series instead of showing a
+false change.
+
+## Configuration
+
+mono-watch is configured only by what its caller passes: command-line
+options, or arguments when it is used as a library. It reads no environment
+variable and no configuration file. A tool that runs in many repositories
+should not pick up settings from wherever it happens to run, and a record
+should be explained entirely by the command that made it. If a repository
+keeps its settings in a file, the caller reads that file and passes the
+values; for example, a build tool can read its own configuration file and
+turn it into these options.
+
+| Option | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `--binary <path>` | yes | | executable to read (unstripped) |
+| `--name <name>` | yes | | name used in the table and the record path |
+| `--triple <triple>` | yes | | target triple; records of different triples are kept apart |
+| `--rustc <version>` | yes | | `rustc` version; records of different toolchains are kept apart |
+| `--build-conditions <text>` | yes | | anything else that changes code generation (profile settings, `RUSTFLAGS`); may be empty; records of different conditions are kept apart |
+| `--head <commit>` | yes | | commit the executable was built from |
+| `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
+| `--base <commit>` | no | none | commit to compare with, usually the merge-base; without it only absolute values are shown |
+| `--no-record` | no | records are saved | do not save a record (for a dirty tree) |
+| `--top <n>` | no | 20 | rows in the list of duplicated functions |
+| `--top-increase <n>` | no | 5 | rows in the list of increases |
+| `--own-crates <a,b>` | no | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as dependencies |
+| `--json-out <path>` | no | none | also write the record to this path |
+| `--help`, `-h` | no | | print the usage and exit 0 |
+| `--version`, `-V` | no | | print `mono-watch <version>` and exit 0 |
+
+A value can follow its option (`--name app`) or be joined to it with `=`
+(`--name=app`); a value may start with `-`, as in
+`--build-conditions "--cfg tokio_unstable"`. An unknown option, a missing
+value, a missing required option, an option given twice, or an option name
+in the place of a value (`--name --top 3`, most likely a value left out) is a
+usage error (exit status 64). `--help` and `--version` count only where an
+option is expected.
+
+From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
+`analyze_pe` for bytes already read) takes the executable, `cache_path` takes
+the cache directory, name, triple, `rustc` version, build conditions and
+commit, and `render` takes the base record, the two list lengths and your
+crate names. Nothing is read from the environment here either.
+
+The build of the executable is configured outside mono-watch, by its caller:
+on Windows the release profile needs line tables (see [Windows](#windows)),
+and on every system the executable must not be stripped.
+
+Some things are fixed and cannot be changed by any option: how functions are
+grouped and sized, the record format (JSON, schema 1), and that mono-watch
+only reports and never fails a build because of what it finds. If you need
+one of these to change, please open an issue describing the case.
+
+## Windows
+
+On Windows (`x86_64-pc-windows-msvc`) the executable is a PE file and its
+function symbols are in the PDB that the linker writes beside it. mono-watch
+reads the `.text` section from the executable and the function names and
+lengths from the PDB. It tries the PDB path recorded in the executable first,
+then the PDB beside the executable with the same stem (also with `-` written
+as `_`, as Cargo names it), and uses the first one whose GUID matches the
+executable, so a PDB from another build is never read.
+
+A copy of a generic function lives inside the object file of your crate and
+has no public symbol; the PDB names it only in its debug information. Build
+the executable with line tables or more:
+
+```sh
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release
+```
+
+Line tables do not change the generated code. Without them mono-watch stops
+with exit status 2 and one line, `no procedure records for the executable's
+own code in the PDB`, instead of a table that misses those copies. A missing
+PDB is also exit status 2 (`cannot find the PDB ...`). When mono-watch
+cannot tell which objects are your crate's (an unusual linker), it reads
+every function the PDB names, and stops only if the PDB has no procedure
+records at all. Sizes on Windows are the PDB procedure lengths, cut at the
+next symbol.
+
+## Cost
+
+Analysis of a 10 MB executable with about 10,000 functions takes about 11 ms,
+most of it demangling. Built in release, the whole command runs in 0.02-0.03
+s. In a project check, the release build of the watched executables costs far
+more than the analysis. Conditions and the per-phase numbers are in the
+[0.1.0 release notes](release/v0-1-0.md#measured); 0.1.1 cut the
+instructions of one run by 29.4% ([0.1.1 release notes](release/v0-1-1.md#performance)).
+
+When a debug build runs mono-watch (an `xtask`, say), set `opt-level = 3`
+for it and the crates that read the executable; unoptimized, one run took
+8.1 times the instructions of these settings (2,526.1 million against
+313.3 million, same code and input)
+([settings](release/v0-1-1.md#build-mono-watch-optimized-when-a-debug-build-runs-it)).

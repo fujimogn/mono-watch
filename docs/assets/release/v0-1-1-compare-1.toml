@@ -1,0 +1,25 @@
+# Release notes: docs/release/v0-1-1.md:73-97
+# One run of the release build on a 13.5 MB executable (10,637 functions),
+# mean of 5 runs on one pinned CPU. A/A: the same build measured twice.
+locale = "en"
+kind = "comparison"
+title = "One mono-watch run"
+subtitle = "13.5 MB executable, release build, Linux x86_64"
+metric = "User-space instructions"
+unit = "instructions"
+summary = "percent"
+
+[before]
+value = 364683071
+source = "docs/release/v0-1-1.md:81"
+
+[after]
+value = 257508574
+source = "docs/release/v0-1-1.md:85"
+
+[aa]
+value = 177
+source = "docs/release/v0-1-1.md:95-96"
+
+[theme]
+mode = "light-dark"

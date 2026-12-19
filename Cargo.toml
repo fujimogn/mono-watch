@@ -1,19 +1,23 @@
 [package]
+categories = ["development-tools", "development-tools::profiling", "command-line-utilities"]
 description = "Report monomorphization copies in a built Rust executable"
 edition = "2024"
+keywords = ["monomorphization", "generics", "binary-size", "code-size", "symbols"]
 license = "MIT OR Apache-2.0"
 name = "mono-watch"
-publish = false
-rust-version = "1.88"
-version = "0.1.0"
+readme = "README.md"
+repository = "https://github.com/fujimogn/mono-watch"
+rust-version = "1.89"
+version = "0.1.1"
 
 [dependencies]
+pdb2 = "0.11"
 rustc-demangle = "0.1.28"
 serde_json = "1"
 
 [dependencies.object]
 default-features = false
-features = ["read_core", "elf", "macho", "std"]
+features = ["read_core", "elf", "macho", "pe", "std"]
 version = "0.40"
 
 [lints.rust]

@@ -12,10 +12,15 @@ mod compare;
 mod group;
 mod read;
 mod record;
+#[cfg(test)]
+mod reference;
 mod report;
 
 pub use compare::{Change, Comparison, compare};
 pub use group::{crate_of, group_key};
-pub use read::{Analysis, Function, Group, TextSection, analyze, text_section};
+pub use read::{
+    Analysis, Function, Group, TextSection, analyze, analyze_file, analyze_pe, pe_pdb_path,
+    text_section,
+};
 pub use record::{Record, build_key, cache_path, write_atomic};
 pub use report::{Baseline, Breakdown, breakdown, render};

@@ -1,37 +1,67 @@
+<div align="center">
+
 # mono-watch
 
-Watch a Rust release executable for unneeded monomorphization copies.
+<hr>
 
-Generic Rust code is copied once per set of type arguments. Most copies are
-cheap and wanted; some grow quietly until one function exists in hundreds of
-versions. mono-watch reads the finished executable, groups its functions by
-name with the type arguments removed, and shows which generic functions have
-the most copies and what grew since the merge-base.
+[![Latest release](https://img.shields.io/github/v/release/fujimogn/mono-watch?logo=github&color=brightgreen)](https://github.com/fujimogn/mono-watch/releases/latest)
+[![MSRV 1.89](https://img.shields.io/badge/MSRV-1.89-orange?logo=rust)](Cargo.toml)
+[![Platform: Linux, macOS and Windows](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-blue)](docs/reference.md#windows)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-yellow)](#license)
 
-It only reports. It never fails a build, so it can sit at the end of a
-project check.
+</div>
 
-In 0.1 the stable interface is the command line and the record JSON (schema
-1). The library types may change while the version is 0.x.
+mono-watch reports the unneeded monomorphization copies in a built Rust
+executable. Generic code is copied once per set of type arguments; mono-watch
+groups the functions of the finished executable by name with the type
+arguments removed, and shows which generic functions have the most copies
+and what grew since the merge-base.
 
-![One run reads the executable, groups functions by name, saves a record, and compares it with the merge-base record to print the table](docs/assets/flow-light.svg#gh-light-mode-only)
-![One run reads the executable, groups functions by name, saves a record, and compares it with the merge-base record to print the table](docs/assets/flow-dark.svg#gh-dark-mode-only)
+mono-watch is pre-1.0. In 0.1 the command line and the record JSON (schema
+1) are stable; 0.2 will settle the library API. [Quick start](#quick-start)
+watches one executable of your own project.
 
-## What it watches
+## See which generic functions cost the most bytes
 
-- **Copies of one generic function.** `widen::<u8>` and `widen::<u32>` are
-  two copies of `widen`. Closures inside them are grouped the same way.
-- **Size of the text section** and how much of it belongs to functions.
-- **Where the bytes come from**: your own crates, dependencies, `std`, and
-  bytes that belong to no function.
-- **Change since the merge-base**: the functions that grew most, new
-  functions (`[NEW]`), removed ones (`[DEL]`), and growth that is inlined or
-  outside any function.
+Most copies are cheap and wanted; some grow quietly until one function
+exists in hundreds of versions. mono-watch counts every copy that has a
+symbol, sums its bytes per group, and splits the text section into your own
+crates, dependencies, `std`, and bytes that belong to no function.
 
-It reads ELF (x86_64 Linux) and Mach-O (arm64 macOS) symbol tables directly.
-No external tool and no nightly compiler is needed.
+![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-light.svg#gh-light-mode-only)
+![One run reads the executable, groups functions by name with the type arguments removed, saves a record for the commit, and compares it with the merge-base record to print one table](docs/assets/flow-dark.svg#gh-dark-mode-only)
 
-## Example
+`widen::<u8>` and `widen::<u32>` are two copies of `widen`, and closures
+inside them are grouped the same way. A test builds a
+[program that calls one generic function with five types](tests/fixtures/example.rs)
+with the real `rustc` and checks that all five copies land in one group.
+
+## Compare against the merge-base
+
+Each run saves a record for its commit. With `--base`, the table shows the
+functions that grew most, new functions (`[NEW]`), removed ones (`[DEL]`),
+and growth that no function symbol explains. Records are compared only when
+the target, `rustc` and build conditions match, so a toolchain update starts
+a new series instead of showing a false change.
+
+## Read Linux, macOS and Windows executables with no extra tool
+
+mono-watch reads ELF (x86_64 Linux) and Mach-O (arm64 macOS) symbol tables,
+and the PDB beside a Windows executable, directly. No external tool and no
+nightly compiler is needed. Windows needs line tables in the release
+profile; see [Windows](docs/reference.md#windows).
+
+## Keep it at the end of a project check
+
+mono-watch only reports and never fails a build, so it can run after every
+check. One run on a 13.5 MB executable with 10,637 functions takes 257.5
+million instructions, 29.4% fewer than before 0.1.1, with the same output
+byte for byte ([measured](docs/release/v0-1-1.md#performance)).
+
+![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-light.svg#gh-light-mode-only)
+![Instructions of one run on a 13.5 MB executable: 364.7 million before, 257.5 million after, 29.4% fewer](docs/assets/release/v0-1-1-compare-1-dark.svg#gh-dark-mode-only)
+
+### A minimal example
 
 [`tests/fixtures/example.rs`](tests/fixtures/example.rs) calls one generic
 function, `describe`, with five element types and sorts two kinds of slice.
@@ -55,83 +85,43 @@ mono-watch: example (aarch64-apple-darwin, rustc 1.100.1)  no base (no merge-bas
          1,968       6    0.8%  rustc_demangle::v0::Printer::print_sep_list
          1,836       7    0.7%  core::slice::sort::unstable::heapsort::heapsort
          1,788       5    0.7%  app::describe
-  note: sizes are st_size on ELF (cut at the next symbol) and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
+  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
 ```
 
 `app::describe` appears once per type it was called with. The sort functions
 from `std` are copied once per element type and comparison, and add up to more
-than the program's own code.
+than the program's own code. [Reading the output](docs/reference.md#reading-the-output)
+explains each line and the usual fixes.
 
-## Reading the output
+## Quick start
 
-| Line | Meaning |
-| --- | --- |
-| header | executable name, target, `rustc`, and the base it is compared with |
-| `__text` / `.text` | size of the text section, change from the base, file size, share counted as functions |
-| `breakdown` | own crates (`--own-crates`), dependencies, `std`/`core`/`alloc`, unattributed bytes |
-| `top increases` | functions that grew most since the base; `[NEW]` did not exist there; `[DEL]` counts removed functions |
-| `[inlined or unattributed]` | growth of the text section that no function symbol explains |
-| `top duplicated` | groups with 2 or more copies, largest total first: total bytes, copies, share of the text section, name |
+1. Install mono-watch:
+   `cargo install --git https://github.com/fujimogn/mono-watch`
+2. Build your executable in release, unstripped and outside any parent Cargo
+   workspace ([why](docs/reference.md#running-it)): `cargo build --release`
+3. Run it against the merge-base:
 
-A group with many copies and a large total is the place to look. Common fixes
-are moving the non-generic body into an inner function, taking `&dyn Trait`
-instead of `impl Trait`, or reducing the number of types a function is called
-with.
+   ```sh
+   mono-watch --binary target/release/app --name app \
+     --triple "$(rustc -vV | sed -n 's/host: //p')" \
+     --rustc "$(rustc -V | cut -d' ' -f2)" --build-conditions "" \
+     --head "$(git rev-parse HEAD)" \
+     --base "$(git merge-base HEAD origin/main)" \
+     --cache-dir ~/.cache/mono-watch --own-crates app
+   ```
 
-Function sizes are `st_size` on ELF, cut at the next symbol, and approximate on
-Mach-O (the distance to the next symbol). ELF mapping symbols on aarch64 (`$x`,
-`$d`) are not supported yet; reading aarch64 Linux executables is outside the
-tested range. Inlined copies are not counted; for that, use
-`-Zprint-mono-items` on nightly or `cargo llvm-lines`.
+See the [reference](docs/reference.md) for every option, exit statuses,
+Windows, and what a run costs.
 
-## Usage
+## Contributing
 
-```sh
-cargo install --git https://github.com/fujimogn/mono-watch
-cargo build --release
-mono-watch --binary target/release/app --name app \
-  --triple "$(rustc -vV | sed -n 's/host: //p')" \
-  --rustc "$(rustc -V)" --build-conditions "" \
-  --head "$(git rev-parse HEAD)" \
-  --base "$(git merge-base HEAD origin/main)" \
-  --cache-dir ~/.cache/mono-watch --own-crates app
-```
+Open an issue with the command you ran, the target triple, the `rustc`
+version, and the table or the error message. A wrong group or size is easiest
+to fix with a small program that reproduces it.
 
-Pass the executable **before it is stripped**. mono-watch needs the symbol
-table; a stripped executable is reported as `no function symbols ...
-(stripped executable?)` with exit status 2. If your profile sets
-`strip = true` or `strip = "symbols"`, build a copy with
-`CARGO_PROFILE_RELEASE_STRIP=none`, or point mono-watch at the unstripped file
-your packaging step starts from.
+## Security
 
-| Option | Meaning |
-| --- | --- |
-| `--binary` | executable to read |
-| `--name` | name used in the table and the record path |
-| `--triple`, `--rustc`, `--build-conditions` | keep records of different builds apart; put anything that changes code generation (profile settings, `RUSTFLAGS`) in `--build-conditions` |
-| `--head` | commit the executable was built from |
-| `--base` | commit to compare with, usually the merge-base; without it only absolute values are shown |
-| `--cache-dir` | where records are kept, one JSON file per commit |
-| `--no-record` | do not save a record (for a dirty tree) |
-| `--top`, `--top-increase` | rows in the two lists (default 20 and 5) |
-| `--own-crates` | comma-separated crate names counted as your own |
-| `--json-out` | also write the record to this path |
-
-Exit status: 0 on success, 2 when the executable cannot be analyzed (one
-line on stderr), 64 on a usage error. A record that cannot be written is a
-note in the table, not a failure.
-
-Records are compared only when the target, `rustc` and build conditions are
-the same, so a toolchain update starts a new series instead of showing a
-false change.
-
-## Cost
-
-Analysis of a 10 MB executable with about 10,000 functions takes about 11 ms,
-most of it demangling. Built in release, the whole command runs in 0.02-0.03
-s. In a project check, the release build of the watched executables costs far
-more than the analysis. Conditions and the per-phase numbers are in the
-[release notes](docs/release/v0-1-0.md#measured).
+See [Security](SECURITY.md) to report a vulnerability privately.
 
 ## License
 

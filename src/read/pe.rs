@@ -1,0 +1,204 @@
+//! Windows (MSVC) executables: the `.text` section comes from the PE image,
+//! the function names and lengths from the PDB the linker wrote beside it.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use object::{BinaryFormat, Object, ObjectSection};
+use pdb2::FallibleIterator;
+
+use super::{TextSection, counted_functions};
+
+const TEXT: &str = ".text";
+
+pub(super) fn pdb_path(data: &[u8]) -> Result<Option<String>, String> {
+    let Ok(file) = object::File::parse(data) else {
+        return Ok(None);
+    };
+    if file.format() != BinaryFormat::Pe {
+        return Ok(None);
+    }
+    let codeview = codeview(&file)?;
+    Ok(Some(String::from_utf8_lossy(codeview.path()).into_owned()))
+}
+
+fn codeview<'a>(file: &'a object::File<'a>) -> Result<object::CodeView<'a>, String> {
+    file.pdb_info()
+        .map_err(|error| format!("cannot read the CodeView record: {error}"))?
+        .ok_or_else(|| "no PDB named in the executable (built without debug info?)".to_owned())
+}
+
+/// Whether `pdb` is the one `image` was linked with (same GUID). A PDB from
+/// another link would name functions at wrong addresses.
+pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, String> {
+    let file = object::File::parse(image).map_err(|error| format!("cannot parse: {error}"))?;
+    let codeview = codeview(&file)?;
+    let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
+    let information = pdb.pdb_information().map_err(pdb_error)?;
+    Ok(information.guid.to_bytes_le() == codeview.guid())
+}
+
+fn pdb_error(error: pdb2::Error) -> String {
+    format!("cannot read the PDB: {error}")
+}
+
+/// Lists the counted functions of the `.text` section. Each PDB procedure
+/// gives a name and a length, cut at the next symbol and the section end.
+/// Public symbols fill the addresses without a procedure and run to the next
+/// symbol. A monomorphized copy is internal to its object file and has no
+/// public symbol, so the executable must be built with debug information
+/// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
+pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection, String> {
+    let file = object::File::parse(image).map_err(|error| format!("cannot parse: {error}"))?;
+    if file.format() != BinaryFormat::Pe {
+        return Err(format!("not a PE executable: {:?}", file.format()));
+    }
+    let codeview = codeview(&file)?;
+    let section = file
+        .sections()
+        .find(|s| s.name() == Ok(TEXT))
+        .ok_or_else(|| format!("no {TEXT} section"))?;
+    let base = file.relative_address_base();
+    let start = section
+        .address()
+        .checked_sub(base)
+        .ok_or_else(|| format!("{TEXT} section starts below the image base"))?;
+    let size = section.size();
+    let end = start
+        .checked_add(size)
+        .ok_or_else(|| format!("{TEXT} section runs past the end of the address space"))?;
+
+    let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
+    let information = pdb.pdb_information().map_err(pdb_error)?;
+    if information.guid.to_bytes_le() != codeview.guid() {
+        return Err("the PDB is not the one this executable was linked with".to_owned());
+    }
+    let addresses = pdb.address_map().map_err(pdb_error)?;
+
+    let inside = |rva: u64| (start..end).contains(&rva);
+    // Address -> (length, name, function), procedures first.
+    let mut found: BTreeMap<u64, (u64, String, bool)> = BTreeMap::new();
+    let debug = pdb.debug_information().map_err(pdb_error)?;
+    let mut modules = debug.modules().map_err(pdb_error)?;
+    // The executable's own crate is linked as rustc objects directly, its
+    // dependencies from archives. Without debug information those objects
+    // have no procedure records, and every copy compiled there would be
+    // missed without a word.
+    let mut own_objects = 0usize;
+    let mut own_procedures = 0usize;
+    let mut all_procedures = 0usize;
+    while let Some(module) = modules.next().map_err(pdb_error)? {
+        let own = module.module_name() == module.object_file_name()
+            && module.module_name().ends_with(".rcgu.o");
+        own_objects += usize::from(own);
+        let Some(info) = pdb.module_info(&module).map_err(pdb_error)? else {
+            continue;
+        };
+        let mut symbols = info.symbols().map_err(pdb_error)?;
+        while let Some(symbol) = symbols.next().map_err(pdb_error)? {
+            if let Ok(pdb2::SymbolData::Procedure(procedure)) = symbol.parse()
+                && let Some(rva) = procedure.offset.to_rva(&addresses)
+                && inside(u64::from(rva.0))
+            {
+                own_procedures += usize::from(own);
+                all_procedures += 1;
+                let name = turbofish(&procedure.name.to_string());
+                found
+                    .entry(u64::from(rva.0))
+                    .or_insert((u64::from(procedure.len), name, true));
+            }
+        }
+    }
+    if let Some(reason) = missing_debug_information(own_objects, own_procedures, all_procedures) {
+        return Err(reason.to_owned());
+    }
+    let globals = pdb.global_symbols().map_err(pdb_error)?;
+    let mut iter = globals.iter();
+    while let Some(symbol) = iter.next().map_err(pdb_error)? {
+        if let Ok(pdb2::SymbolData::Public(public)) = symbol.parse()
+            && let Some(rva) = public.offset.to_rva(&addresses)
+            && inside(u64::from(rva.0))
+        {
+            found.entry(u64::from(rva.0)).or_insert((
+                u64::MAX,
+                public.name.to_string().into_owned(),
+                public.function || public.code,
+            ));
+        }
+    }
+    let symbols = found
+        .into_iter()
+        .map(|(rva, (length, name, function))| (base + rva, length, Cow::Owned(name), function))
+        .collect();
+    counted_functions(symbols, TEXT, size, base + end)
+}
+
+/// The reason to stop when the PDB cannot name the copies: the executable's
+/// own objects have no procedure records, or, when no own object is
+/// recognized, the PDB has no procedure record at all.
+fn missing_debug_information(
+    own_objects: usize,
+    own_procedures: usize,
+    all_procedures: usize,
+) -> Option<&'static str> {
+    if own_objects > 0 && own_procedures == 0 {
+        Some(
+            "no procedure records for the executable's own code in the PDB (build with -C debuginfo=line-tables-only or more)",
+        )
+    } else if own_objects == 0 && all_procedures == 0 {
+        Some("no procedure records in the PDB (build with -C debuginfo=line-tables-only or more)")
+    } else {
+        None
+    }
+}
+
+/// CodeView names a copy `app::widen<u8>`; the demangled form that
+/// [`crate::group_key`] strips is `app::widen::<u8>`. A `<` right after a name
+/// starts type arguments there; one at the start or after `::` or a space
+/// opens a qualified path (`<A as B>::f`) and stays.
+fn turbofish(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 8);
+    for c in name.chars() {
+        if c == '<' && out.ends_with(|p: char| p.is_alphanumeric() || p == '_' || p == '$') {
+            out.push_str("::");
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{missing_debug_information, turbofish};
+
+    #[test]
+    fn a_pdb_without_procedures_for_the_own_code_is_refused() {
+        // (own objects, own procedures, all procedures)
+        assert!(missing_debug_information(2, 0, 240).is_some());
+        // No own object recognized and no procedure at all: nothing to count.
+        assert!(missing_debug_information(0, 0, 0).is_some());
+        assert!(missing_debug_information(2, 6, 246).is_none());
+        // Own objects not recognized (another linker), but debug information
+        // is there: read what the PDB names.
+        assert!(missing_debug_information(0, 0, 240).is_none());
+    }
+
+    #[test]
+    fn codeview_type_arguments_take_the_demangled_form() {
+        for (codeview, demangled) in [
+            ("app::widen<u8>", "app::widen::<u8>"),
+            ("app::f<tuple$<u8,u32> >", "app::f::<tuple$::<u8,u32> >"),
+            (
+                "<app::A as core::fmt::Debug>::fmt",
+                "<app::A as core::fmt::Debug>::fmt",
+            ),
+            (
+                "core::ptr::drop_in_place<ref$<str> >",
+                "core::ptr::drop_in_place::<ref$::<str> >",
+            ),
+            ("memcpy", "memcpy"),
+        ] {
+            assert_eq!(turbofish(codeview), demangled);
+        }
+    }
+}

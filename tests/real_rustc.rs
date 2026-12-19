@@ -11,6 +11,16 @@ fn main() { println!("{}", widen(1u8) + widen(2u32)); }
 "#;
 
 fn build(dir: &Path, name: &str, program: &str) -> std::path::PathBuf {
+    // A Windows PDB names internal functions only with debug information.
+    let debuginfo: &[&str] = if cfg!(windows) {
+        &["-C", "debuginfo=line-tables-only"]
+    } else {
+        &[]
+    };
+    build_with(dir, name, program, debuginfo)
+}
+
+fn build_with(dir: &Path, name: &str, program: &str, extra: &[&str]) -> std::path::PathBuf {
     let source = dir.join(format!("{name}.rs"));
     std::fs::write(&source, program).expect("write source");
     let output = dir.join(name);
@@ -28,6 +38,7 @@ fn build(dir: &Path, name: &str, program: &str) -> std::path::PathBuf {
         ])
         .arg(&output)
         .arg(&source)
+        .args(extra)
         .env_remove("RUSTFLAGS")
         .status()
         .expect("run rustc");
@@ -58,7 +69,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 fn a_generic_function_used_with_two_types_has_two_copies() {
     let dir = scratch("two-copies");
     let binary = build(&dir, "app", PROGRAM);
-    let analysis = mono_watch::analyze(&std::fs::read(&binary).expect("read")).expect("analyze");
+    let analysis = mono_watch::analyze_file(&binary).expect("analyze");
     let widen = analysis
         .groups
         .iter()
@@ -136,11 +147,17 @@ fn records_are_compared_only_under_the_same_build_conditions() {
 fn a_stripped_executable_exits_2_with_one_line() {
     let dir = scratch("stripped");
     let binary = build(&dir, "app", PROGRAM);
-    let status = Command::new("strip")
-        .arg(&binary)
-        .status()
-        .expect("run strip");
-    assert!(status.success());
+    // Windows keeps the function symbols in the PDB, so losing it is the
+    // stripped case there.
+    if cfg!(windows) {
+        std::fs::remove_file(binary.with_extension("pdb")).expect("remove the PDB");
+    } else {
+        let status = Command::new("strip")
+            .arg(&binary)
+            .status()
+            .expect("run strip");
+        assert!(status.success());
+    }
     let (ok, stdout, stderr) = tool(&[
         "--binary",
         &binary.display().to_string(),
@@ -160,20 +177,18 @@ fn a_stripped_executable_exits_2_with_one_line() {
     assert!(!ok);
     assert!(stdout.is_empty());
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
-    assert!(
-        stderr.starts_with("mono-watch: app: no function symbols"),
-        "{stderr}"
-    );
+    let reason = if cfg!(windows) {
+        "mono-watch: app: cannot find the PDB"
+    } else {
+        "mono-watch: app: no function symbols"
+    };
+    assert!(stderr.starts_with(reason), "{stderr}");
 }
 
-#[test]
-fn an_unwritable_cache_still_gives_the_report_with_a_note() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("unwritable");
-    let binary = build(&dir, "app", PROGRAM);
-    let cache = dir.join("cache");
-    std::fs::create_dir_all(&cache).expect("cache");
-    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+/// Runs the tool on a fresh build with `cache` as the cache directory and
+/// checks that the report still comes out with a note about the record.
+fn report_with_an_unwritable_cache(dir: &Path, cache: &Path) {
+    let binary = build(dir, "app", PROGRAM);
     let (ok, stdout, stderr) = tool(&[
         "--binary",
         &binary.display().to_string(),
@@ -190,13 +205,40 @@ fn an_unwritable_cache_still_gives_the_report_with_a_note() {
         "--cache-dir",
         &cache.display().to_string(),
     ]);
-    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
     assert!(ok, "{stderr}");
     assert!(stdout.contains("duplicated (2+ copies"), "{stdout}");
     assert!(
         stdout.contains("record not saved: cannot create"),
         "{stdout}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unwritable_cache_still_gives_the_report_with_a_note() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("unwritable");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    let result = std::panic::catch_unwind(|| report_with_an_unwritable_cache(&dir, &cache));
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// Windows has no mode bits for a directory, so a file stands where the
+/// first directory under the cache has to be created.
+#[cfg(windows)]
+#[test]
+fn an_unwritable_cache_still_gives_the_report_with_a_note() {
+    let dir = scratch("unwritable");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).expect("cache");
+    // The record goes under `<cache>/<triple>/...`; the triple is `t`.
+    std::fs::write(cache.join("t"), "").expect("block the triple directory");
+    report_with_an_unwritable_cache(&dir, &cache);
 }
 
 /// The README shows this fixture's output; keep the two in step.
@@ -236,4 +278,48 @@ fn the_readme_example_shows_every_copy() {
     };
     assert_eq!(row("app::describe").as_deref(), Some("5"), "{stdout}");
     assert!(stdout.contains("  note: "), "{stdout}");
+}
+
+/// A Windows PDB names a generic function's copies only in the debug
+/// information of the object that holds them: with line tables the tool
+/// counts both copies, without debug information it stops with the reason
+/// instead of a report that misses them.
+#[cfg(windows)]
+#[test]
+fn a_windows_build_needs_line_tables_and_says_so_without_them() {
+    let dir = scratch("windows-debuginfo");
+    for (level, expected) in [("line-tables-only", true), ("0", false)] {
+        let name = format!("app{}", level.replace('-', "_"));
+        let binary = build_with(&dir, &name, PROGRAM, &["-C", &format!("debuginfo={level}")]);
+        let (ok, stdout, stderr) = tool(&[
+            "--binary",
+            &binary.display().to_string(),
+            "--name",
+            "app",
+            "--triple",
+            "t",
+            "--rustc",
+            "r",
+            "--build-conditions",
+            "",
+            "--head",
+            "h",
+            "--cache-dir",
+            &dir.join("cache").display().to_string(),
+            "--no-record",
+        ]);
+        assert_eq!(ok, expected, "{level}: {stderr}");
+        if expected {
+            assert!(stdout.contains("app::widen"), "{stdout}");
+        } else {
+            assert!(stdout.is_empty());
+            assert_eq!(stderr.lines().count(), 1, "{stderr}");
+            assert!(
+                stderr.starts_with(
+                    "mono-watch: app: no procedure records for the executable's own code"
+                ),
+                "{stderr}"
+            );
+        }
+    }
 }

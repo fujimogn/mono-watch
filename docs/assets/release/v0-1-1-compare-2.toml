@@ -1,0 +1,27 @@
+# Release notes: docs/release/v0-1-1.md:128-132
+# One run of this release's code in a debug build, unoptimized and with
+# opt-level 3 for mono-watch and the crates that read the executable.
+# 13.5 MB executable, mean of 5 runs on one pinned CPU. A/A: the same
+# unoptimized build measured twice.
+locale = "en"
+kind = "comparison"
+title = "mono-watch in a debug build"
+subtitle = "13.5 MB executable, opt-level 0 and 3, Linux x86_64"
+metric = "User-space instructions"
+unit = "instructions"
+summary = "percent"
+
+[before]
+value = 2526130769
+source = "docs/release/v0-1-1.md:128-129"
+
+[after]
+value = 313344648
+source = "docs/release/v0-1-1.md:128-129"
+
+[aa]
+value = 117319
+source = "docs/release/v0-1-1.md:130-131"
+
+[theme]
+mode = "light-dark"

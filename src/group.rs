@@ -1,15 +1,53 @@
 //! Turns a raw symbol into the key that groups monomorphized copies.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 /// Returns the grouping key of a raw (already de-prefixed) symbol name.
 ///
 /// Rust symbols are demangled without the hash and then lose their type
 /// arguments, so every copy of one generic function shares one key in both
-/// the v0 and the legacy mangling. Other symbols are returned unchanged.
+/// the v0 and the legacy mangling, and in readable names with `::<` type
+/// arguments. Other symbols are returned unchanged.
 #[must_use]
 pub fn group_key(raw: &str) -> String {
-    match rustc_demangle::try_demangle(raw) {
-        Ok(demangled) => normalize(&format!("{demangled:#}")),
-        Err(_) => raw.to_owned(),
+    Keys::default().key(raw).to_owned()
+}
+
+/// Buffers reused across many [`group_key`] calls, so one key costs no
+/// allocation beyond the returned `String`.
+#[derive(Default)]
+pub(crate) struct Keys {
+    demangled: String,
+    braces: String,
+    key: String,
+    frames: Vec<Frame>,
+}
+
+impl Keys {
+    /// The grouping key of `raw`, valid until the next call.
+    pub(crate) fn key(&mut self, raw: &str) -> &str {
+        let Self {
+            demangled,
+            braces,
+            key,
+            frames,
+        } = self;
+        // A name that does not demangle (a Windows PDB procedure, which is
+        // already readable) is normalized the same way; C symbols have
+        // nothing to normalize.
+        let name = match rustc_demangle::try_demangle(raw) {
+            Ok(symbol) => {
+                demangled.clear();
+                // The alternate form leaves out the hash.
+                let _ = write!(demangled, "{symbol:#}");
+                demangled.as_str()
+            }
+            Err(_) => raw,
+        };
+        normalize_braces(name, braces);
+        strip_type_arguments(braces, key, frames);
+        key
     }
 }
 
@@ -81,16 +119,34 @@ fn first_path(mut text: &str) -> &str {
     }
 }
 
-fn normalize(demangled: &str) -> String {
-    strip_type_arguments(&normalize_braces(demangled))
+#[cfg(test)]
+pub(crate) fn normalize(name: &str) -> String {
+    let (mut braces, mut key) = (String::new(), String::new());
+    normalize_braces(name, &mut braces);
+    strip_type_arguments(&braces, &mut key, &mut Vec::new());
+    key
 }
 
 /// Legacy writes `{{closure}}`, v0 writes `{closure#0}`; both become
-/// `{closure}`. The same applies to shims such as `{shim:vtable#0}`.
-fn normalize_braces(name: &str) -> String {
-    let name = name.replace("{{", "{").replace("}}", "}");
-    let mut out = String::with_capacity(name.len());
-    let mut rest = name.as_str();
+/// `{closure}`. The same applies to shims such as `{shim:vtable#0}`. Writes
+/// the result to `out`.
+fn normalize_braces(name: &str, out: &mut String) {
+    out.clear();
+    if !name.contains(['{', '}', '#']) {
+        out.push_str(name);
+        return;
+    }
+    let name = if name.contains("{{") {
+        Cow::Owned(name.replace("{{", "{"))
+    } else {
+        Cow::Borrowed(name)
+    };
+    let name = if name.contains("}}") {
+        Cow::Owned(name.replace("}}", "}"))
+    } else {
+        name
+    };
+    let mut rest = &*name;
     while let Some(hash) = rest.find('#') {
         let digits = rest[hash + 1..]
             .find(|c: char| !c.is_ascii_digit())
@@ -104,88 +160,95 @@ fn normalize_braces(name: &str) -> String {
         rest = &rest[after..];
     }
     out.push_str(rest);
-    out
 }
 
-fn strip_type_arguments(name: &str) -> String {
-    // One pass with an explicit stack, so deep nesting costs neither stack
-    // nor quadratic time. Each open `<A ...>` that is not a type argument list
-    // gets a frame; it is kept as `<A as B>` or unwrapped to `A` when closed.
-    struct Frame {
-        text: String,
-        qualified: bool,
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let mut frames = vec![Frame {
-        text: String::with_capacity(name.len()),
-        qualified: false,
-    }];
+/// An open `<` that is not a type argument list: where it sits in the output
+/// and whether ` as ` was seen inside it.
+struct Frame {
+    open: usize,
+    qualified: bool,
+}
+
+/// Writes `name` without its type argument lists to `out`.
+///
+/// One pass with an explicit stack, so deep nesting costs no call stack.
+/// Each open `<A ...>` that is not a type argument list is written as it is
+/// and gets a frame; when it closes it is kept as `<A as B>` or the `<` is
+/// taken out again, leaving `A`. A frame's text is the output after its `<`.
+/// All delimiters are ASCII, so the scan is over bytes and copies whole
+/// characters.
+fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
+    out.clear();
+    frames.clear();
+    let bytes = name.as_bytes();
+    let arrow = |at: usize| at > 0 && bytes[at - 1] == b'-';
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        let arrow = c == '>' && i > 0 && chars[i - 1] == '-';
-        let nested = frames.len() > 1;
-        let top = frames.last_mut().expect("the outer frame stays");
-        if c == '<' {
-            let arguments = top.text.ends_with("::")
-                || top
-                    .text
-                    .chars()
-                    .last()
-                    .is_some_and(|p| p.is_alphanumeric() || matches!(p, '_' | '>' | ']' | '}'));
-            if arguments {
-                let Some(end) = argument_end(&chars, i) else {
-                    top.text.extend(&chars[i..]);
-                    break;
-                };
-                if top.text.ends_with("::") {
-                    let len = top.text.len() - 2;
-                    top.text.truncate(len);
+    while i < bytes.len() {
+        let text_start = frames.last().map_or(0, |frame| frame.open + 1);
+        match bytes[i] {
+            b'<' => {
+                let text = &out[text_start..];
+                let arguments = text.ends_with("::")
+                    || text
+                        .chars()
+                        .next_back()
+                        .is_some_and(|p| p.is_alphanumeric() || matches!(p, '_' | '>' | ']' | '}'));
+                if arguments {
+                    let Some(end) = argument_end(bytes, i) else {
+                        out.push_str(&name[i..]);
+                        break;
+                    };
+                    if text.ends_with("::") {
+                        out.truncate(out.len() - 2);
+                    }
+                    i = end + 1;
+                    continue;
                 }
-                i = end + 1;
-                continue;
+                frames.push(Frame {
+                    open: out.len(),
+                    qualified: false,
+                });
+                out.push('<');
+                i += 1;
             }
-            frames.push(Frame {
-                text: String::new(),
-                qualified: false,
-            });
-        } else if c == '>' && !arrow && nested {
-            let inner = frames.pop().expect("more than one frame");
-            let parent = frames.last_mut().expect("the outer frame stays");
-            if inner.qualified {
-                parent.text.push('<');
-                parent.text.push_str(&inner.text);
-                parent.text.push('>');
-            } else {
-                parent.text.push_str(&inner.text);
+            b'>' if !arrow(i) && !frames.is_empty() => {
+                let frame = frames.pop().expect("a frame is open");
+                if frame.qualified {
+                    out.push('>');
+                } else {
+                    out.remove(frame.open);
+                }
+                i += 1;
             }
-        } else {
-            top.text.push(c);
-            if c == ' ' && top.text.ends_with(" as ") {
-                top.qualified = true;
+            byte => {
+                let width = match byte {
+                    0x00..=0x7f => 1,
+                    0xf0..=0xff => 4,
+                    0xe0..=0xef => 3,
+                    _ => 2,
+                };
+                out.push_str(&name[i..i + width]);
+                i += width;
+                if byte == b' '
+                    && out[text_start..].ends_with(" as ")
+                    && let Some(frame) = frames.last_mut()
+                {
+                    frame.qualified = true;
+                }
             }
         }
-        i += 1;
     }
-    // Unclosed frames are written back as they were.
-    while frames.len() > 1 {
-        let inner = frames.pop().expect("more than one frame");
-        let parent = frames.last_mut().expect("the outer frame stays");
-        parent.text.push('<');
-        parent.text.push_str(&inner.text);
-    }
-    frames.pop().expect("the outer frame").text
+    // Unclosed frames keep their `<`, as they were written.
 }
 
 /// Index of the `>` that closes the type argument list opened at `open`.
-fn argument_end(chars: &[char], open: usize) -> Option<usize> {
+fn argument_end(bytes: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for (offset, &c) in chars[open..].iter().enumerate() {
-        let at = open + offset;
-        match c {
-            '<' => depth += 1,
-            '>' if at > 0 && chars[at - 1] == '-' => {}
-            '>' => {
+    for (at, &byte) in bytes.iter().enumerate().skip(open) {
+        match byte {
+            b'<' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b'>' => {
                 depth -= 1;
                 if depth == 0 {
                     return Some(at);

@@ -177,3 +177,50 @@ fn many_copies_of_one_function_and_zero_size_symbols() {
     );
     assert_eq!(analysis.unattributed_bytes(), 16);
 }
+
+#[test]
+fn the_pdb_is_looked_for_where_cargo_writes_it() {
+    let found = super::pdb_candidates(
+        "C:/build/my-app.pdb",
+        std::path::Path::new("out/my-app.exe"),
+    );
+    let expected: Vec<std::path::PathBuf> =
+        ["C:/build/my-app.pdb", "out/my-app.pdb", "out/my_app.pdb"]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+    assert_eq!(found, expected);
+    // A name without `-` is not tried twice.
+    assert_eq!(
+        super::pdb_candidates("app.pdb", std::path::Path::new("app.exe")).len(),
+        2
+    );
+}
+
+#[test]
+fn a_name_that_is_not_utf8_is_kept_with_the_bad_bytes_replaced() {
+    // ELF: the lossy path; the function still counts under its own name.
+    let symbols: &[Sym] = &[
+        (b"bad\xffname", 0, 40, true, true),
+        (V0_MAIN.as_bytes(), 64, 100, true, true),
+    ];
+    assert_eq!(
+        sizes(&elf(256, symbols)),
+        [
+            ("bad\u{fffd}name".to_owned(), 40),
+            (V0_MAIN.to_owned(), 100)
+        ]
+    );
+    // Mach-O: the copied name still loses its leading `_`.
+    let symbols: &[Sym] = &[
+        (b"bad\xffname", 0, 0, true, true),
+        (V0_MAIN.as_bytes(), 64, 0, true, true),
+    ];
+    assert_eq!(
+        sizes(&macho(256, symbols)),
+        [
+            ("bad\u{fffd}name".to_owned(), 64),
+            (V0_MAIN.to_owned(), 192)
+        ]
+    );
+}

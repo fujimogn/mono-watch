@@ -144,7 +144,7 @@ pub fn render(
     }
     let _ = writeln!(
         out,
-        "  note: sizes are st_size on ELF (cut at the next symbol) and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines."
+        "  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines."
     );
     out
 }

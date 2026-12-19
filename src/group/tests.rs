@@ -126,3 +126,23 @@ fn unbalanced_brackets_are_kept_as_written() {
     assert_eq!(normalize("a::f<b"), "a::f<b");
     assert_eq!(normalize("a::f>b"), "a::f>b");
 }
+
+#[test]
+fn c_and_msvc_runtime_symbols_keep_their_names() {
+    for raw in [
+        "memcpy",
+        "_set_app_type",
+        "__scrt_common_main_seh",
+        "`__scrt_common_main_seh'::`1'::filt$0",
+    ] {
+        assert_eq!(group_key(raw), raw);
+    }
+}
+
+#[test]
+fn readable_names_with_type_arguments_group_like_demangled_ones() {
+    assert_eq!(
+        group_key("app::widen::<u8>"),
+        group_key("app::widen::<u32>")
+    );
+}

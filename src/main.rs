@@ -8,9 +8,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use mono_watch::{Baseline, Record, analyze, cache_path, compare, render, write_atomic};
+use mono_watch::{Baseline, Record, analyze_file, cache_path, compare, render, write_atomic};
 
-const USAGE: &str = "usage: mono-watch --binary <path> --name <name> --triple <triple> --rustc <version> \
+const USAGE: &str = "usage: mono-watch [--help] [--version] --binary <path> --name <name> --triple <triple> --rustc <version> \
 --build-conditions <text> --head <commit> --cache-dir <dir> [--base <commit>] [--no-record] \
 [--top <n>] [--top-increase <n>] [--own-crates <a,b>] [--json-out <path>]";
 
@@ -30,20 +30,91 @@ struct Args {
     json_out: Option<PathBuf>,
 }
 
-fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
+/// What the command line asks for.
+enum Request {
+    Run(Box<Args>),
+    Help,
+    Version,
+}
+
+/// Options that take a value, without the leading `--`.
+const VALUED: [&str; 12] = [
+    "binary",
+    "name",
+    "triple",
+    "rustc",
+    "build-conditions",
+    "head",
+    "cache-dir",
+    "base",
+    "top",
+    "top-increase",
+    "own-crates",
+    "json-out",
+];
+/// Options without a value.
+const SWITCHES: [&str; 5] = ["--no-record", "--help", "-h", "--version", "-V"];
+
+/// Whether `text` is exactly one of the option names.
+fn is_option_name(text: &str) -> bool {
+    SWITCHES.contains(&text)
+        || text
+            .strip_prefix("--")
+            .is_some_and(|name| VALUED.contains(&name))
+}
+
+/// Reads the arguments in order. `--help` and `--version` count only where an
+/// option is expected; in the place of a value every text is a value, and
+/// only an exact option name there is refused, since it most likely means the
+/// value was left out. A value may also be given as `--option=value`.
+fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, String> {
     let mut values = std::collections::BTreeMap::new();
     let mut record = true;
-    while let Some(flag) = raw.next() {
-        if flag == "--no-record" {
-            record = false;
-            continue;
+    while let Some(arg) = raw.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(Request::Help),
+            "--version" | "-V" => return Ok(Request::Version),
+            "--no-record" => {
+                if !record {
+                    return Err(format!("{arg} is given twice"));
+                }
+                record = false;
+                continue;
+            }
+            _ => {}
         }
-        let Some(name) = flag.strip_prefix("--") else {
-            return Err(format!("unexpected argument {flag}"));
+        let Some(option) = arg.strip_prefix("--") else {
+            return Err(format!("unexpected argument {arg}"));
         };
-        let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        values.insert(name.to_owned(), value);
+        let (name, inline) = match option.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_owned())),
+            None => (option, None),
+        };
+        if !VALUED.contains(&name) {
+            return Err(format!("unknown option --{name}"));
+        }
+        let flag = format!("--{name}");
+        let value = match inline {
+            Some(value) => value,
+            None => {
+                let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                if is_option_name(&value) {
+                    return Err(format!("{flag} needs a value, not {value}"));
+                }
+                value
+            }
+        };
+        if values.insert(name.to_owned(), value).is_some() {
+            return Err(format!("{flag} is given twice"));
+        }
     }
+    parse_args(values, record).map(|args| Request::Run(Box::new(args)))
+}
+
+fn parse_args(
+    mut values: std::collections::BTreeMap<String, String>,
+    record: bool,
+) -> Result<Args, String> {
     let mut take = |key: &str| values.remove(key);
     let required =
         |value: Option<String>, key: &str| value.ok_or_else(|| format!("--{key} is required"));
@@ -81,17 +152,15 @@ fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn run(args: &Args) -> Result<String, String> {
-    let data = std::fs::read(&args.binary)
-        .map_err(|e| format!("cannot read {}: {e}", args.binary.display()))?;
     let head = Record {
         name: args.name.clone(),
         triple: args.triple.clone(),
         rustc: args.rustc.clone(),
         build_conditions: args.build_conditions.clone(),
         head: args.head.clone(),
-        analysis: analyze(&data)?,
+        analysis: analyze_file(&args.binary)?,
     };
-    let json = serde_json::to_string(&head.to_json()).map_err(|e| e.to_string())?;
+    let json = head.to_json_string();
     // Writing is a side effect of the report; a failure is noted in it.
     let mut notes = Vec::new();
     if args.record
@@ -133,7 +202,15 @@ fn run(args: &Args) -> Result<String, String> {
 
 fn main() -> ExitCode {
     let args = match parse(std::env::args().skip(1)) {
-        Ok(args) => args,
+        Ok(Request::Run(args)) => args,
+        Ok(Request::Help) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Request::Version) => {
+            println!("mono-watch {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Err(error) => {
             eprintln!("mono-watch: {error}\n{USAGE}");
             return ExitCode::from(64);
