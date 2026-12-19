@@ -43,7 +43,7 @@ built with the parent's profile and lock, not the ones you meant to watch.
 
 Pass the executable **before it is stripped**. mono-watch needs the symbol
 table; a stripped executable is reported as `no function symbols ...
-(stripped executable?)` with exit status 1. If your profile sets
+(stripped executable? build with CARGO_PROFILE_RELEASE_STRIP=none)` with exit status 1. If your profile sets
 `strip = true` or `strip = "symbols"`, build a copy with
 `CARGO_PROFILE_RELEASE_STRIP=none`, or point mono-watch at the unstripped file
 your packaging step starts from.
@@ -281,6 +281,30 @@ cannot tell which objects are your crate's (an unusual linker), it reads
 every function the PDB names, and stops only if the PDB has no procedure
 records at all. Sizes on Windows are the PDB procedure lengths, cut at the
 next symbol.
+
+In PowerShell, `show` needs nothing else:
+
+```powershell
+mono-watch show target\release\app.exe --own-crates app
+```
+
+and `track` takes its values from `rustc` and `git` the same way as the
+shell example in the [README](../README.md#quick-start):
+
+```powershell
+$env:CARGO_PROFILE_RELEASE_DEBUG = "line-tables-only"
+cargo build --release
+$triple = (rustc -vV | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
+mono-watch track target\release\app.exe --name app `
+  --triple $triple --rustc "$(rustc -V)" --build-conditions= `
+  --commit (git rev-parse HEAD) --base (git merge-base HEAD origin/main) `
+  --cache-dir "$env:LOCALAPPDATA\mono-watch" --own-crates app
+```
+
+`"$(rustc -V)"` passes the whole line, as in the shell example, so two
+nightlies of one version do not share records. An empty value is written
+`--build-conditions=`: Windows PowerShell 5.1 drops an empty `""` argument to
+a program, and `--name=value` works in every shell.
 
 ## Cost
 

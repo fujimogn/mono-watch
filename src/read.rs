@@ -363,7 +363,9 @@ fn counted_functions<'a>(
     if functions.is_empty() {
         return Err(Error::new(
             ErrorKind::NoFunctionSymbols,
-            format!("no function symbols in {section} (stripped executable?)"),
+            format!(
+                "no function symbols in {section} (stripped executable? build with CARGO_PROFILE_RELEASE_STRIP=none)"
+            ),
         ));
     }
     Ok(TextSection {
