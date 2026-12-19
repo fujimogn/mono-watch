@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "mono-watch",
+    "subtitle": "read, group, record, compare",
+    "output": "flow.html",
+    "quality_profile": "showcase"
+  },
+  "lanes": [
+    { "id": "run", "label": "One run" },
+    { "id": "out", "label": "Output" }
+  ],
+  "phases": [],
+  "groups": [],
+  "mainPath": ["read", "group", "record", "compare", "table"],
+  "nodes": [
+    { "id": "read", "lane": "run", "col": 0, "type": "frontend", "label": "Read", "sublabel": "ELF / Mach-O" },
+    { "id": "group", "lane": "run", "col": 1, "type": "backend", "label": "Group", "sublabel": "drop type args" },
+    { "id": "record", "lane": "run", "col": 3, "type": "database", "label": "Record", "sublabel": "JSON per commit" },
+    { "id": "compare", "lane": "run", "col": 5, "type": "backend", "label": "Compare", "sublabel": "with merge-base" },
+    { "id": "table", "lane": "out", "col": 5, "type": "frontend", "label": "Table", "sublabel": "copies, growth" }
+  ],
+  "edges": [
+    { "id": "read-group", "from": "read", "to": "group" },
+    { "id": "group-record", "from": "group", "to": "record" },
+    { "id": "record-compare", "from": "record", "to": "compare" },
+    { "id": "compare-table", "from": "compare", "to": "table", "fromSide": "bottom", "toSide": "top" }
+  ],
+  "cards": []
+}

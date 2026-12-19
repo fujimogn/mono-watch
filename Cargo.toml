@@ -1,0 +1,20 @@
+[package]
+description = "Report monomorphization copies in a built Rust executable"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+name = "mono-watch"
+publish = false
+rust-version = "1.88"
+version = "0.1.0"
+
+[dependencies]
+rustc-demangle = "0.1.28"
+serde_json = "1"
+
+[dependencies.object]
+default-features = false
+features = ["read_core", "elf", "macho", "std"]
+version = "0.40"
+
+[lints.rust]
+unsafe_code = "forbid"

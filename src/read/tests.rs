@@ -1,0 +1,179 @@
+use super::fixture::{Sym, elf, macho};
+use super::{analyze, text_section};
+
+const V0_U8: &str = "_RINvCsVq7X8N0gnP_1m3gfnhEB2_";
+const V0_U32: &str = "_RINvCsVq7X8N0gnP_1m3gfnmEB2_";
+const V0_MAIN: &str = "_RNvCsVq7X8N0gnP_1m4main";
+
+fn sizes(data: &[u8]) -> Vec<(String, u64)> {
+    text_section(data)
+        .expect("text section")
+        .functions
+        .into_iter()
+        .map(|f| (f.name, f.size))
+        .collect()
+}
+
+#[test]
+fn elf_uses_symbol_sizes_and_leaves_the_rest_unattributed() {
+    let symbols: &[Sym] = &[
+        (V0_U8.as_bytes(), 0, 40, true, true),
+        (V0_U32.as_bytes(), 64, 48, true, true),
+        (b"alias", 64, 48, true, true),
+        (V0_MAIN.as_bytes(), 128, 100, true, true),
+        (b"table", 0, 8, false, false),
+        (b"other_section_text", 16, 8, true, false),
+    ];
+    let data = elf(256, symbols);
+    assert_eq!(
+        sizes(&data),
+        [
+            (V0_U8.to_owned(), 40),
+            (V0_U32.to_owned(), 48),
+            (V0_MAIN.to_owned(), 100)
+        ]
+    );
+    let analysis = analyze(&data).expect("analyze");
+    assert_eq!(analysis.section, ".text");
+    assert_eq!(analysis.text_bytes, 256);
+    assert_eq!(analysis.counted_bytes, 188);
+    assert_eq!(analysis.unattributed_bytes(), 68);
+    let generic = analysis
+        .groups
+        .iter()
+        .find(|g| g.key == "m::gfn")
+        .expect("gfn");
+    assert_eq!((generic.copies, generic.bytes), (2, 88));
+}
+
+#[test]
+fn macho_sizes_run_to_the_next_symbol_and_labels_are_not_counted() {
+    let symbols: &[Sym] = &[
+        (V0_U8.as_bytes(), 0, 0, true, true),
+        (b"ltmp0", 40, 0, true, true),
+        (V0_U32.as_bytes(), 64, 0, true, true),
+        (b"GCC_except_table3", 100, 0, true, true),
+        (V0_MAIN.as_bytes(), 128, 0, true, true),
+        (b"other_section", 8, 0, false, false),
+    ];
+    let data = macho(256, symbols);
+    assert_eq!(
+        sizes(&data),
+        [
+            (V0_U8.to_owned(), 40),
+            (V0_U32.to_owned(), 36),
+            (V0_MAIN.to_owned(), 128)
+        ]
+    );
+    let analysis = analyze(&data).expect("analyze");
+    assert_eq!(analysis.section, "__text");
+    assert_eq!(analysis.counted_bytes + analysis.unattributed_bytes(), 256);
+    assert_eq!(analysis.unattributed_bytes(), 52);
+}
+
+#[test]
+fn stripped_files_give_a_reason() {
+    let data = elf(64, &[(b"table", 0, 8, false, false)]);
+    let error = analyze(&data).expect_err("no functions");
+    assert!(error.contains("no function symbols"), "{error}");
+    assert!(
+        analyze(b"not an object")
+            .expect_err("garbage")
+            .starts_with("cannot parse")
+    );
+}
+
+#[test]
+fn macho_aliases_at_one_address_are_counted_once_and_labels_do_not_hide_functions() {
+    let symbols: &[Sym] = &[
+        (b"Ltmp0", 0, 0, true, true),
+        (V0_U8.as_bytes(), 0, 0, true, true),
+        (V0_U32.as_bytes(), 64, 0, true, true),
+        (b"zz_alias", 64, 0, true, true),
+        (V0_MAIN.as_bytes(), 128, 0, true, true),
+    ];
+    let data = macho(256, symbols);
+    assert_eq!(
+        sizes(&data),
+        [
+            (V0_U8.to_owned(), 64),
+            (V0_U32.to_owned(), 64),
+            (V0_MAIN.to_owned(), 128)
+        ]
+    );
+    let analysis = analyze(&data).expect("analyze");
+    assert_eq!(analysis.counted_bytes, 256);
+}
+
+#[test]
+fn elf_sizes_stop_at_the_next_symbol_and_the_section_end() {
+    let symbols: &[Sym] = &[
+        (V0_MAIN.as_bytes(), 0, 300, true, true),
+        (V0_U8.as_bytes(), 200, u64::MAX, true, true),
+    ];
+    let data = elf(256, symbols);
+    assert_eq!(
+        sizes(&data),
+        [(V0_MAIN.to_owned(), 200), (V0_U8.to_owned(), 56)]
+    );
+    let analysis = analyze(&data).expect("analyze");
+    let grouped: u64 = analysis.groups.iter().map(|g| g.bytes).sum();
+    assert_eq!(grouped, analysis.counted_bytes);
+    assert_eq!(analysis.counted_bytes + analysis.unattributed_bytes(), 256);
+}
+
+/// Overwrites the address and size of the ELF `.text` section header.
+fn patch_elf_text(data: &mut [u8], address: u64, size: u64) {
+    let sh_off = usize::try_from(u64::from_le_bytes(
+        data[40..48].try_into().expect("8 bytes"),
+    ))
+    .expect("offset");
+    let text = sh_off + 64;
+    data[text + 16..text + 24].copy_from_slice(&address.to_le_bytes());
+    data[text + 32..text + 40].copy_from_slice(&size.to_le_bytes());
+}
+
+#[test]
+fn a_section_that_wraps_the_address_space_is_an_error_not_a_panic() {
+    let mut data = elf(64, &[(V0_MAIN.as_bytes(), 0, 8, true, true)]);
+    patch_elf_text(&mut data, u64::MAX - 8, 64);
+    let error = analyze(&data).expect_err("wrapping section");
+    assert!(error.contains(".text"), "{error}");
+}
+
+#[test]
+fn a_symbol_name_that_is_not_utf8_still_counts_and_still_ends_the_previous_one() {
+    let symbols: &[Sym] = &[
+        (V0_MAIN.as_bytes(), 0, 0, true, true),
+        (b"bad\xffname", 64, 0, true, true),
+    ];
+    let data = macho(128, symbols);
+    assert_eq!(
+        sizes(&data),
+        [(V0_MAIN.to_owned(), 64), ("bad\u{fffd}name".to_owned(), 64)]
+    );
+}
+
+#[test]
+fn many_copies_of_one_function_and_zero_size_symbols() {
+    let names: Vec<String> = (0..5_000)
+        .map(|i| format!("_ZN1m3gfn17h{i:016x}E"))
+        .collect();
+    let mut symbols: Vec<Sym> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+            (name, 16 * i as u64, 16, true, true)
+        })
+        .collect();
+    symbols.push((b"empty", 16 * 5_000, 0, true, true));
+    let data = elf(16 * 5_000 + 16, &symbols);
+    let analysis = analyze(&data).expect("analyze");
+    assert_eq!(analysis.groups.len(), 1);
+    assert_eq!(
+        (analysis.groups[0].copies, analysis.groups[0].bytes),
+        (5_000, 80_000)
+    );
+    assert_eq!(analysis.unattributed_bytes(), 16);
+}
