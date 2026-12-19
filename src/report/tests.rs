@@ -8,7 +8,7 @@ fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {
         .iter()
         .map(|&(key, copies, bytes)| Group {
             key: key.to_owned(),
-            krate: "a".to_owned(),
+            crate_name: "a".to_owned(),
             copies,
             bytes,
         })
@@ -78,9 +78,9 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
         &[("mine::f", 2, 300), ("dep::g", 1, 200), ("core::h", 3, 100)],
     );
     for group in &mut head.analysis.groups {
-        group.krate = crate::group::crate_of(&group.key);
+        group.crate_name = crate::group::crate_of(&group.key);
     }
-    let split = breakdown(&head.analysis, &options(&["mine".to_owned()]));
+    let split = breakdown(&head.analysis, &["mine".to_owned()]);
     assert_eq!(
         (
             split.own,
@@ -94,12 +94,12 @@ fn breakdown_splits_own_dependencies_and_standard_and_adds_up() {
         split.own + split.dependencies + split.standard + split.unattributed,
         1_000
     );
-    let text = render_text(&head, Base::None, &options(&["mine".to_owned()]));
+    let text = render_text(&head, Base::NotGiven, &options(&["mine".to_owned()]));
     assert!(
         text.contains("breakdown: own 300 B  deps 200 B  std 100 B  unattributed 400 B"),
         "{text}"
     );
-    let unknown = render_text(&head, Base::None, &options(&[]));
+    let unknown = render_text(&head, Base::NotGiven, &options(&[]));
     assert!(
         unknown.contains("own (not given, counted as deps)  deps 500 B"),
         "{unknown}"
@@ -113,7 +113,7 @@ fn report_names_why_the_base_is_unusable() {
         &head,
         Base::Unreadable {
             commit: "feedfacecafe",
-            error: &crate::Error::Record("record schema is not 1".to_owned()),
+            error: &crate::Error::new(crate::ErrorKind::Record, "record schema is not 1"),
         },
         &options(&[]),
     );
@@ -121,7 +121,7 @@ fn report_names_why_the_base_is_unusable() {
         text.contains("  base: unreadable (feedfacec): record schema is not 1\n"),
         "{text}"
     );
-    let none = render_text(&head, Base::None, &options(&[]));
+    let none = render_text(&head, Base::NotGiven, &options(&[]));
     assert!(none.contains("  base: none\n"), "{none}");
 }
 
@@ -176,9 +176,9 @@ fn render_options_default_to_the_command_line_defaults() {
 fn the_report_never_calls_the_base_the_merge_base() {
     let head = record("c", 1_200, &[("a::f", 3, 900)]);
     let comparison = compare(&head.analysis, &head.analysis);
-    let error = crate::Error::Record("broken".to_owned());
+    let error = crate::Error::new(crate::ErrorKind::Record, "broken");
     for base in [
-        Base::None,
+        Base::NotGiven,
         Base::Missing {
             commit: "feedfacecafe",
         },
@@ -220,9 +220,9 @@ fn json_tells_no_change_from_not_comparable() {
     assert_eq!(found["base"]["status"], "found");
     assert_eq!(found["changes"], serde_json::json!([]));
     assert_eq!(found["base"]["text_delta"], 0);
-    let error = crate::Error::Record("record schema is not 1".to_owned());
+    let error = crate::Error::new(crate::ErrorKind::Record, "record schema is not 1");
     for (base, status) in [
-        (Base::None, "none"),
+        (Base::NotGiven, "none"),
         (
             Base::Missing {
                 commit: "feedfacecafe",
@@ -310,7 +310,7 @@ fn json_writes_unknown_conditions_as_null() {
     head.conditions = Conditions::new("app", "", "", "");
     head.commit = String::new();
     head.analysis.size_source = Some(crate::SizeSource::SymbolSize);
-    let value = json(&head, Base::None, &RenderOptions::default());
+    let value = json(&head, Base::NotGiven, &RenderOptions::default());
     for key in ["triple", "rustc", "build_conditions", "build_key", "commit"] {
         assert!(value["target"][key].is_null(), "{key}: {value}");
     }
@@ -377,4 +377,18 @@ fn json_keys_match_the_reference_table() {
         })
         .collect();
     assert_eq!(actual, documented);
+}
+
+/// A package name (`my-app`) finds the crate (`my_app`) from the library as
+/// from the command line.
+#[test]
+fn own_crates_read_dashes_as_underscores() {
+    let mut head = record("c", 1_000, &[("my_app::f", 2, 300), ("my_appx::g", 1, 200)]);
+    for group in &mut head.analysis.groups {
+        group.crate_name = crate::group::crate_of(&group.key);
+    }
+    let split = breakdown(&head.analysis, &["my-app".to_owned()]);
+    assert_eq!((split.own, split.dependencies), (300, 200));
+    assert_eq!(breakdown(&head.analysis, &["my_app".to_owned()]), split);
+    assert_eq!(breakdown(&head.analysis, &["my-ap".to_owned()]).own, 0);
 }

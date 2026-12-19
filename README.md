@@ -34,7 +34,7 @@ inside them are grouped the same way. A test builds a
 [program that calls one generic function with five types](tests/fixtures/example.rs)
 with the real `rustc` and checks that all five copies land in one group.
 
-## Compare against the merge-base
+## Compare against a base (e.g. the merge-base)
 
 Each run saves a record for its commit. With `--base`, the table shows the
 functions that grew most, new functions (`[NEW]`), removed ones (`[DEL]`),
@@ -67,7 +67,8 @@ Built with `rustc -O -C codegen-units=1 --crate-name app` (Rust 1.100.1, arm64
 macOS) and run with `--own-crates app --top 11`:
 
 ```
-mono-watch: example (aarch64-apple-darwin, rustc 1.100.1)  no base (no merge-base)
+mono-watch: example (aarch64-apple-darwin, rustc 1.100.1)
+  base: none
   __text 249,768 B  file 532,152 B  in functions 100.0%
   breakdown: own 3,080 B  deps 71,516 B  std 175,172 B  unattributed 0 B
   top 11 duplicated (2+ copies, by total size)

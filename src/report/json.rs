@@ -107,7 +107,7 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     out.number("counted_bytes", a.counted_bytes);
     out.raw("}");
 
-    let split = breakdown(a, options);
+    let split = breakdown(a, &options.own_crates);
     out.open("breakdown", "{");
     out.number("own", split.own);
     out.number("std", split.standard);
@@ -118,9 +118,9 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
 
     out.open("base", "{");
     let (status, commit, reason) = match base {
-        Base::None => ("none", None, None),
+        Base::NotGiven => ("none", None, None),
         Base::Missing { commit } => ("missing", Some(commit), None),
-        Base::Unreadable { commit, error } => ("unreadable", Some(commit), Some(error.to_string())),
+        Base::Unreadable { commit, error } => ("unreadable", Some(commit), Some(error.report())),
         Base::Found { commit, .. } => ("found", Some(commit), None),
     };
     out.text("status", status);
@@ -153,9 +153,9 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             for change in &cmp.changes {
                 out.element();
                 out.text("key", &change.key);
-                let krate = crate::group::crate_of(&change.key);
-                out.text("crate", &krate);
-                out.text("class", class(&krate, options));
+                let crate_name = crate::group::crate_of(&change.key);
+                out.text("crate", &crate_name);
+                out.text("class", class(&crate_name, &options.own_crates));
                 out.text("status", change.status().as_str());
                 out.number("before_copies", change.before_copies);
                 out.number("after_copies", change.after_copies);
@@ -173,8 +173,8 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     for group in &a.groups {
         out.element();
         out.text("key", &group.key);
-        out.text("crate", &group.krate);
-        out.text("class", class(&group.krate, options));
+        out.text("crate", &group.crate_name);
+        out.text("class", class(&group.crate_name, &options.own_crates));
         out.number("copies", group.copies);
         out.number("bytes", group.bytes);
         out.raw("}");

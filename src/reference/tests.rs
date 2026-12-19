@@ -186,7 +186,7 @@ fn json_matches_the_value_output_on_awkward_strings() {
         let groups: Vec<Group> = (0..3)
             .map(|i| Group {
                 key: text(),
-                krate: text(),
+                crate_name: text(),
                 copies: i + 1,
                 bytes: (i + 1) * 10,
             })

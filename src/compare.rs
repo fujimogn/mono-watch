@@ -47,7 +47,7 @@ pub enum ChangeStatus {
 }
 
 impl ChangeStatus {
-    /// `new`, `removed` or `changed`, as in the report JSON.
+    /// A stable lowercase name: `new`, `removed` or `changed`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
