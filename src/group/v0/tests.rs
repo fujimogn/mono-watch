@@ -609,7 +609,9 @@ fn deep_and_long_symbols_match_the_reference() {
 }
 
 /// Checks every line of a symbol list from a real executable and counts the
-/// v0 and the legacy symbols. Returns the v0 symbols that fell back.
+/// v0 and the legacy symbols. Returns the v0 symbols that fell back although
+/// the reference demangles them (it rejects, for example, the Mach-O
+/// thread-local `..$tlv$init`).
 fn check_list(list: &str) -> (usize, usize, Vec<&str>) {
     let mut keys = crate::group::Keys::default();
     let (mut v0, mut legacy, mut fell_back) = (0, 0, Vec::new());
@@ -617,7 +619,7 @@ fn check_list(list: &str) -> (usize, usize, Vec<&str>) {
         assert_eq!(keys.key(raw), reference_key(raw), "{raw}");
         if raw.starts_with("_R") {
             v0 += 1;
-            if !handled(raw) {
+            if !handled(raw) && rustc_demangle::try_demangle(raw).is_ok() {
                 fell_back.push(raw);
             }
         } else if raw.starts_with("_ZN") {
