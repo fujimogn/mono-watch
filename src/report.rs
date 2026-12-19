@@ -12,7 +12,7 @@ use crate::record::Record;
 #[non_exhaustive]
 pub enum Base<'a> {
     /// No base was asked for.
-    None,
+    NotGiven,
     /// No record of the commit under the same conditions.
     Missing { commit: &'a str },
     /// A record exists but cannot be used (broken file, other schema).
@@ -41,7 +41,8 @@ pub struct RenderOptions {
     pub top: usize,
     /// Rows in the table of increases; 0 shows every row.
     pub top_increase: usize,
-    /// Crates counted as the caller's own, with `-` written as `_`.
+    /// Crates counted as the caller's own. `-` and `_` are the same here,
+    /// so a package name (`my-app`) and a crate name (`my_app`) both work.
     pub own_crates: Vec<String>,
 }
 
@@ -83,11 +84,12 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         }
         Base::Unreadable { commit, error } => {
             format!(
-                "no base (record for merge-base {} is unreadable: {error})",
-                short(commit)
+                "no base (record for merge-base {} is unreadable: {})",
+                short(commit),
+                error.report()
             )
         }
-        Base::None => "no base (no merge-base)".to_owned(),
+        Base::NotGiven => "no base (no merge-base)".to_owned(),
     };
     let c = &head.conditions;
     let _ = writeln!(
@@ -110,7 +112,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         bytes(a.file_bytes),
         ratio(a.counted_bytes, a.text_bytes)
     );
-    let split = breakdown(a, options);
+    let split = breakdown(a, &options.own_crates);
     let own = if options.own_crates.is_empty() {
         "own (not given, counted as deps)".to_owned()
     } else {
@@ -240,25 +242,36 @@ pub struct Breakdown {
     pub unattributed: u64,
 }
 
-/// Splits the text section of `analysis` by where the code comes from, with
-/// the own crates of `options`.
+/// Splits the text section of `analysis` by where the code comes from.
+/// `own_crates` are the caller's crates; `-` and `_` are the same in them.
 #[must_use]
-pub fn breakdown(analysis: &Analysis, options: &RenderOptions) -> Breakdown {
-    let own_crates = &options.own_crates;
+pub fn breakdown(analysis: &Analysis, own_crates: &[String]) -> Breakdown {
     let mut split = Breakdown {
         unattributed: analysis.unattributed_bytes(),
         ..Breakdown::default()
     };
     for group in &analysis.groups {
-        if group.krate == "std" {
+        if group.crate_name == "std" {
             split.standard += group.bytes;
-        } else if own_crates.contains(&group.krate) {
+        } else if is_own(&group.crate_name, own_crates) {
             split.own += group.bytes;
         } else {
             split.dependencies += group.bytes;
         }
     }
     split
+}
+
+/// Whether `crate_name` is one of `own_crates`, reading `-` as `_` (a
+/// package name for its crate name).
+fn is_own(crate_name: &str, own_crates: &[String]) -> bool {
+    own_crates.iter().any(|own| {
+        own.len() == crate_name.len()
+            && own
+                .bytes()
+                .zip(crate_name.bytes())
+                .all(|(a, b)| a == b || (a == b'-' && b == b'_'))
+    })
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {
         .iter()
         .map(|&(key, copies, bytes)| Group {
             key: key.to_owned(),
-            krate: "a".to_owned(),
+            crate_name: "a".to_owned(),
             copies,
             bytes,
         })
@@ -154,7 +154,15 @@ fn the_cache_stores_and_loads_and_tells_missing_from_unreadable() {
     ));
     std::fs::write(&path, "{").expect("break the record");
     match cache.load(&original.conditions, &original.commit) {
-        Lookup::Unreadable(crate::Error::Record(_)) => {}
+        Lookup::Unreadable { path: at, error } => {
+            assert_eq!(at, path);
+            assert_eq!(error.kind(), crate::ErrorKind::Record);
+            assert_eq!(error.path(), Some(path.as_path()));
+            assert!(
+                std::error::Error::source(&error).is_some(),
+                "the JSON error"
+            );
+        }
         other => panic!("{other:?}"),
     }
     std::fs::remove_dir_all(&dir).expect("clean up");
@@ -165,7 +173,7 @@ fn a_record_that_is_not_json_or_not_schema_1_is_a_record_error() {
     for text in ["", "{", "[]", r#"{"schema":2}"#] {
         let error = Record::from_json_str(text).expect_err(text);
         assert!(
-            matches!(error, crate::Error::Record(_)),
+            error.kind() == crate::ErrorKind::Record,
             "{text}: {error:?}"
         );
     }

@@ -24,7 +24,7 @@ fn main() {
         let back = Record::from_json_str(&json).expect("record");
         let read = start.elapsed();
         let start = Instant::now();
-        let _ = mono_watch::render_text(&back, Base::None, &RenderOptions::default());
+        let _ = mono_watch::render_text(&back, Base::NotGiven, &RenderOptions::default());
         let render = start.elapsed();
         for (total, value) in totals.iter_mut().zip([analyze, write, read, render]) {
             *total += value;

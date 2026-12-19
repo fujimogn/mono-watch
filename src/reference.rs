@@ -244,7 +244,7 @@ pub(crate) fn group(text: TextSection, file_bytes: u64) -> Analysis {
     let mut groups: Vec<Group> = groups
         .into_iter()
         .map(|(key, (copies, bytes))| Group {
-            krate: crate_of(&key),
+            crate_name: crate_of(&key),
             key,
             copies,
             bytes,

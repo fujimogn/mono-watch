@@ -15,7 +15,7 @@
 //! Cache::new("records").store(&record)?;
 //! let mut options = RenderOptions::default();
 //! options.own_crates = vec!["app".to_owned()];
-//! print!("{}", mono_watch::render_text(&record, Base::None, &options));
+//! print!("{}", mono_watch::render_text(&record, Base::NotGiven, &options));
 //! # Ok::<(), mono_watch::Error>(())
 //! ```
 
@@ -29,7 +29,7 @@ mod reference;
 mod report;
 
 pub use compare::{Change, ChangeStatus, Comparison, compare};
-pub use error::{Error, IoOperation};
+pub use error::{Error, ErrorKind};
 pub use read::{Analysis, Group, ReadOptions, SizeSource, analyze, analyze_file, analyze_pe};
 pub use record::{Cache, Conditions, Lookup, Record};
 pub use report::{Base, Breakdown, RenderOptions, breakdown, render_text};
