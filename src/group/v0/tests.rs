@@ -3,6 +3,7 @@
 //! symbol lists from real executables kept in the repository, and every
 //! symbol of a program that rustc builds here in both manglings.
 
+use crate::test_support::rng::Rng as Random;
 use std::path::Path;
 use std::process::Command;
 
@@ -85,21 +86,7 @@ fn symbols_the_reference_rejects_or_marks_fall_back() {
     }
 }
 
-/// xorshift64*: a fixed seed makes every failure reproducible.
-struct Random(u64);
-
 impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % n as u64).expect("fits")
-    }
-
     fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0
     }

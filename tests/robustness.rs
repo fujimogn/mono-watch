@@ -5,21 +5,9 @@
 use std::path::Path;
 use std::process::Command;
 
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        // xorshift64*
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(bound).expect("bound")).expect("index")
-    }
-}
+#[path = "../src/test_support/rng.rs"]
+mod rng;
+use rng::Rng;
 
 fn real_executable() -> (Vec<u8>, Option<Vec<u8>>) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("robustness");

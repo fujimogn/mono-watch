@@ -4,6 +4,9 @@
 use std::path::Path;
 use std::process::Command;
 
+mod common;
+use common::track_args;
+
 const PROGRAM: &str = r#"
 #[inline(never)]
 fn widen<T: Copy + Into<u64>>(x: T) -> u64 { std::hint::black_box(x).into() * 3 }
@@ -46,7 +49,7 @@ fn build_with(dir: &Path, name: &str, program: &str, extra: &[&str]) -> std::pat
     output
 }
 
-fn tool(args: &[&str]) -> (bool, String, String) {
+fn tool(args: &[impl AsRef<std::ffi::OsStr>]) -> (bool, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
         .args(args)
         .output()
@@ -172,22 +175,7 @@ fn a_stripped_executable_exits_1_with_one_line() {
             .expect("run strip");
         assert!(status.success());
     }
-    let (ok, stdout, stderr) = tool(&[
-        "track",
-        &binary.display().to_string(),
-        "--name",
-        "app",
-        "--triple",
-        "t",
-        "--rustc",
-        "r",
-        "--build-conditions",
-        "",
-        "--commit",
-        "h",
-        "--cache-dir",
-        &dir.join("cache").display().to_string(),
-    ]);
+    let (ok, stdout, stderr) = tool(&track_args(&binary, &dir.join("cache"), "h", "", &[]));
     assert!(!ok);
     assert!(stdout.is_empty());
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
@@ -203,22 +191,7 @@ fn a_stripped_executable_exits_1_with_one_line() {
 /// checks that the report still comes out with a note about the record.
 fn report_with_an_unwritable_cache(dir: &Path, cache: &Path) {
     let binary = build(dir, "app", PROGRAM);
-    let (ok, stdout, stderr) = tool(&[
-        "track",
-        &binary.display().to_string(),
-        "--name",
-        "app",
-        "--triple",
-        "t",
-        "--rustc",
-        "r",
-        "--build-conditions",
-        "",
-        "--commit",
-        "h",
-        "--cache-dir",
-        &cache.display().to_string(),
-    ]);
+    let (ok, stdout, stderr) = tool(&track_args(&binary, cache, "h", "", &[]));
     assert!(ok, "{stderr}");
     assert!(stdout.contains("duplicated (2+ copies"), "{stdout}");
     assert!(
@@ -305,23 +278,13 @@ fn a_windows_build_needs_line_tables_and_says_so_without_them() {
     for (level, expected) in [("line-tables-only", true), ("0", false)] {
         let name = format!("app{}", level.replace('-', "_"));
         let binary = build_with(&dir, &name, PROGRAM, &["-C", &format!("debuginfo={level}")]);
-        let (ok, stdout, stderr) = tool(&[
-            "track",
-            &binary.display().to_string(),
-            "--name",
-            "app",
-            "--triple",
-            "t",
-            "--rustc",
-            "r",
-            "--build-conditions",
-            "",
-            "--commit",
+        let (ok, stdout, stderr) = tool(&track_args(
+            &binary,
+            &dir.join("cache"),
             "h",
-            "--cache-dir",
-            &dir.join("cache").display().to_string(),
-            "--no-record",
-        ]);
+            "",
+            &["--no-record"],
+        ));
         assert_eq!(ok, expected, "{level}: {stderr}");
         if expected {
             assert!(stdout.contains("app::widen"), "{stdout}");
@@ -373,25 +336,13 @@ fn diff_compares_executables_and_records_alike() {
     );
     let record = |binary: &Path, commit: &str| {
         let out = dir.join(format!("{commit}.json"));
-        let (ok, _, stderr) = tool(&[
-            "track",
-            &binary.display().to_string(),
-            "--name",
-            "app",
-            "--triple",
-            "t",
-            "--rustc",
-            "r",
-            "--build-conditions",
-            "",
-            "--commit",
+        let (ok, _, stderr) = tool(&track_args(
+            binary,
+            &dir.join("cache"),
             commit,
-            "--cache-dir",
-            &dir.join("cache").display().to_string(),
-            "--no-record",
-            "--record-out",
-            &out.display().to_string(),
-        ]);
+            "",
+            &["--no-record", "--record-out", &out.display().to_string()],
+        ));
         assert!(ok, "{stderr}");
         out
     };

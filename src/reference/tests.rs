@@ -5,21 +5,9 @@ use super::{group, group_key, json, normalize, text_section};
 use crate::read::{Analysis, Group};
 use crate::record::Record;
 
-/// xorshift64*: a fixed seed makes every failure reproducible.
-struct Random(u64);
+use crate::test_support::rng::Rng as Random;
 
 impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % n as u64).expect("fits")
-    }
-
     fn text(&mut self, pieces: &[&str], longest: usize) -> String {
         let length = self.below(longest + 1);
         (0..length)

@@ -24,6 +24,17 @@ fn help_prints_the_usage_on_stdout_and_exits_0() {
             assert!(stdout.contains(command), "{stdout}");
         }
         assert!(output.stderr.is_empty(), "{args:?}");
+        let defaults = mono_watch::RenderOptions::default();
+        for (option, count) in [
+            ("--top <", defaults.top),
+            ("--top-increase <", defaults.top_increase),
+        ] {
+            let line = stdout.lines().find(|line| line.contains(option)).unwrap();
+            assert!(
+                line.contains(&format!("default {count}, 0 for all")),
+                "{line}"
+            );
+        }
     }
     let output = run(&["help", "track"]);
     assert_eq!(output.status.code(), Some(0));

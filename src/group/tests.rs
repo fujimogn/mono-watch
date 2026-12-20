@@ -1,4 +1,5 @@
 use super::{crate_of, group_key, normalize};
+use crate::test_support::rng::Rng;
 
 // Real symbols from rustc 1.100.1 (aarch64-apple-darwin) for one small
 // program built twice: `-C symbol-mangling-version=v0` and `=legacy`.
@@ -156,18 +157,6 @@ fn readable_names_with_type_arguments_group_like_demangled_ones() {
         group_key("app::widen::<u8>"),
         group_key("app::widen::<u32>")
     );
-}
-
-/// xorshift64*: a fixed seed makes every failure reproducible.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, bound: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        usize::try_from(self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) % bound as u64).expect("index")
-    }
 }
 
 #[test]

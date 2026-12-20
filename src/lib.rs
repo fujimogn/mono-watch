@@ -29,6 +29,8 @@ mod record;
 #[cfg(test)]
 mod reference;
 mod report;
+#[cfg(test)]
+mod test_support;
 
 pub use compare::{Change, ChangeStatus, Comparison, compare};
 pub use error::{Error, ErrorKind};

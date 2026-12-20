@@ -1,31 +1,7 @@
 use super::{Base, RenderOptions, breakdown, render_text};
 use crate::compare::compare;
-use crate::read::{Analysis, Group};
 use crate::record::{Conditions, Record};
-
-fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {
-    let groups: Vec<Group> = groups
-        .iter()
-        .map(|&(key, copies, bytes)| Group {
-            key: key.to_owned(),
-            crate_name: "a".to_owned(),
-            copies,
-            bytes,
-        })
-        .collect();
-    Record::new(
-        Conditions::new("app", "aarch64-apple-darwin", "1.100.1", conditions),
-        "0123456789abcdef",
-        Analysis {
-            section: "__text".to_owned(),
-            size_source: None,
-            text_bytes: text,
-            file_bytes: text * 2,
-            counted_bytes: groups.iter().map(|g| g.bytes).sum(),
-            groups,
-        },
-    )
-}
+use crate::test_support::record;
 
 #[test]
 fn report_shows_increases_unattributed_and_copies() {
@@ -404,11 +380,9 @@ fn own_crates_read_dashes_as_underscores() {
 }
 
 fn found_with<'a>(
-    head: &'a Record,
     comparison: &'a crate::Comparison,
     conditions: Option<&'a Conditions>,
 ) -> Base<'a> {
-    let _ = head;
     Base::Found {
         commit: "feedfacecafe",
         path: None,
@@ -428,7 +402,7 @@ fn a_base_under_other_conditions_is_compared_and_the_differences_named() {
     let options = RenderOptions::default();
     let text = render_text(
         &head,
-        found_with(&head, &comparison, Some(&base.conditions)),
+        found_with(&comparison, Some(&base.conditions)),
         &options,
     );
     assert!(
@@ -438,7 +412,7 @@ fn a_base_under_other_conditions_is_compared_and_the_differences_named() {
     assert!(text.contains("a::f  copies 2→3"), "{text}");
     let value = json(
         &head,
-        found_with(&head, &comparison, Some(&base.conditions)),
+        found_with(&comparison, Some(&base.conditions)),
         &options,
     );
     assert_eq!(value["base"]["conditions"], "differ");
@@ -450,25 +424,25 @@ fn a_base_under_other_conditions_is_compared_and_the_differences_named() {
 
     let same = render_text(
         &head,
-        found_with(&head, &comparison, Some(&head.conditions)),
+        found_with(&comparison, Some(&head.conditions)),
         &options,
     );
     assert!(!same.contains("conditions"), "{same}");
     let value = json(
         &head,
-        found_with(&head, &comparison, Some(&head.conditions)),
+        found_with(&comparison, Some(&head.conditions)),
         &options,
     );
     assert_eq!(value["base"]["conditions"], "same");
     assert_eq!(value["base"]["conditions_differ"], serde_json::json!([]));
 
     // An executable has no conditions: the comparison says so.
-    let unknown = render_text(&head, found_with(&head, &comparison, None), &options);
+    let unknown = render_text(&head, found_with(&comparison, None), &options);
     assert!(
         unknown.contains("  conditions: not known (an executable records none)\n"),
         "{unknown}"
     );
-    let value = json(&head, found_with(&head, &comparison, None), &options);
+    let value = json(&head, found_with(&comparison, None), &options);
     assert_eq!(value["base"]["conditions"], "unknown");
     assert_eq!(value["base"]["conditions_differ"], serde_json::json!([]));
     let none = json(&head, Base::NotGiven, &options);
