@@ -1,5 +1,6 @@
 //! The report of one executable: a table for people, JSON for programs.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::compare::Comparison;
@@ -251,6 +252,21 @@ fn rows(n: usize) -> usize {
     if n == 0 { usize::MAX } else { n }
 }
 
+fn visible_name(name: &str) -> Cow<'_, str> {
+    if !name.chars().any(char::is_control) {
+        return Cow::Borrowed(name);
+    }
+    let mut escaped = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_debug());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 /// Renders the human report of one executable.
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
@@ -272,7 +288,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         Base::NotGiven => "base: none".to_owned(),
     };
     let c = &head.conditions;
-    let _ = write!(out, "mono-watch: {}", c.name);
+    let _ = write!(out, "mono-watch: {}", visible_name(&c.name));
     match (c.triple.is_empty(), c.rustc.is_empty()) {
         (false, false) => {
             let _ = write!(out, " ({}, {})", c.triple, rustc_label(&c.rustc));
@@ -390,7 +406,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
                 "    {:>10} B  {:>7}  {}  copies {}→{}{mark}",
                 signed_bytes(change.delta()),
                 percent(change.delta(), change.before_bytes),
-                change.key,
+                visible_name(&change.key),
                 change.before_copies,
                 change.after_copies
             );
@@ -426,7 +442,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             bytes(group.bytes),
             group.copies,
             ratio(group.bytes, a.text_bytes),
-            group.key
+            visible_name(&group.key)
         );
     }
     let _ = writeln!(

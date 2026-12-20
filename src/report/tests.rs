@@ -708,3 +708,15 @@ fn the_filtered_line_quotes_a_quote() {
         "{text}"
     );
 }
+
+#[test]
+fn report_escapes_control_characters_in_symbol_names() {
+    let head = record("c", 100, &[("a::\u{1b}[31m\n行", 2, 50)]);
+    let options = options(&[]);
+    let text = render_text(&head, Base::NotGiven, &options);
+    assert!(!text.contains('\u{1b}'));
+    assert!(text.contains(r"a::\u{1b}[31m\n行"), "{text}");
+    let json: serde_json::Value =
+        serde_json::from_str(&super::render_json(&head, Base::NotGiven, &options)).unwrap();
+    assert_eq!(json["groups"][0]["key"], "a::\u{1b}[31m\n行");
+}
