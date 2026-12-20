@@ -25,6 +25,7 @@ jobs:
         include:
           - name: Linux x86_64
             os: ubuntu-latest
+            release-test: true
           - name: Linux arm64
             os: ubuntu-24.04-arm
           - name: macOS arm64
@@ -43,11 +44,46 @@ jobs:
           rustup default stable
           rustc -vV
       - name: Test
-        run: cargo test --locked --all-targets
+        run: cargo test --locked --all-targets ${{ matrix.release-test && '--release' || '' }}
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Package
         run: cargo publish --locked --dry-run
+
+      - name: Identify the size baseline
+        if: matrix.release-test
+        id: size
+        shell: bash
+        run: |
+          settings=$( { rustc -vV; printf '%s\n' "$RUSTFLAGS"; } | sha256sum )
+          echo "key=mono-watch-size-linux-x64-v1-${settings%% *}-" >> "$GITHUB_OUTPUT"
+      - name: Restore the main size record
+        if: matrix.release-test
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/mono-watch-size/record.json
+          key: ${{ steps.size.outputs.key }}${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          restore-keys: ${{ steps.size.outputs.key }}
+      - name: Report release binary size
+        if: matrix.release-test
+        id: size-report
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: bash .github/scripts/self-size.sh target/release/mono-watch
+      - name: Save the main size record
+        if: >-
+          matrix.release-test && steps.size-report.outputs.recorded == 'true' &&
+          github.event_name == 'push' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/mono-watch-size/record.json
+          key: ${{ steps.size.outputs.key }}${{ github.sha }}
 
   msrv:
     name: MSRV 1.89

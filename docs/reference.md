@@ -3,6 +3,8 @@
 How to read the table, every option, Windows, and what a run costs. The
 [README](../README.md) has the short version.
 
+mono-watch measures its own release binary in [Linux CI](https://github.com/fujimogn/mono-watch/actions/workflows/ci.yml) and reports size changes in the job summary.
+
 ## Reading the output
 
 ### Example report
