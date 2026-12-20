@@ -7,6 +7,18 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-20
+
+### Changed
+
+- Rewrite the README around a build, a size report, and a measured example
+  of reducing generic copies.
+- Skip runs of discarded type-argument brackets and reuse owned Windows
+  PDB bytes for contiguous streams.
+- Share JSON writing between reports and saved records. CLI behavior,
+  public Rust interfaces, and report and record formats stay compatible
+  with 0.2.1.
+
 ## [0.2.1] - 2026-12-20
 
 ### Fixed
@@ -133,7 +145,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/fujimogn/mono-watch/compare/v0.1.0...v0.1.1
