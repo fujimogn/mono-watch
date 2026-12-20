@@ -19,6 +19,8 @@
 const MAX_DEPTH: u32 = 500;
 /// The reference's limit on the bytes it prints for one symbol.
 const MAX_SIZE: usize = 1_000_000;
+/// Bounds the cost of searching one symbol's backreference memo.
+const MAX_SEEN: usize = 256;
 /// More bound lifetimes than this in one binder is not a real symbol.
 const MAX_BOUND_LIFETIMES: u64 = 1_000;
 
@@ -457,9 +459,11 @@ impl<'s> Printer<'s, '_> {
         self.deepest = self.depth;
         print(self)?;
         let bound_lifetimes = self.bound_lifetimes;
-        if !self.seen.iter().any(|seen| {
-            seen.at == target && seen.kind == kind && seen.bound_lifetimes <= bound_lifetimes
-        }) {
+        if self.seen.len() < MAX_SEEN
+            && !self.seen.iter().any(|seen| {
+                seen.at == target && seen.kind == kind && seen.bound_lifetimes <= bound_lifetimes
+            })
+        {
             self.seen.push(Seen {
                 at: target,
                 kind,
