@@ -40,7 +40,6 @@ mono-watch: example (x86_64-unknown-linux-gnu, rustc 1.100.1 (20ddd0171 2026-11-
   note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
 ```
 
-
 | Line | Meaning |
 | --- | --- |
 | header | executable name, target and `rustc`, then the base: `base <commit>`, or `base: none`, `base: missing (<commit>)` or `base: unreadable (<commit>): <reason>` when there is nothing to compare with |
@@ -127,7 +126,6 @@ Install with `cargo install mono-watch --locked`. To build the development
 version, use `cargo install --git https://github.com/fujimogn/mono-watch`.
 Set `RUSTFLAGS="-C target-cpu=native"` if you want that build optimized
 for the CPU where you will run it.
-
 
 Build the executable outside any parent Cargo workspace (or give it its own
 `[workspace]` table). Inside a parent workspace, `cargo build` joins that

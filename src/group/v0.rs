@@ -392,9 +392,10 @@ impl<'s> Printer<'s, '_> {
     /// text written so far as a path, so that it removes the same list.
     /// `in_value` lists follow `::`, which it always reads so.
     ///
-    /// This copies the condition of `strip_type_arguments` (and the `}`
-    /// check in `constant` copies `normalize_braces`): when either changes,
-    /// change this file and its reference test with it.
+    /// This fast path accepts a narrower set of path endings than
+    /// `strip_type_arguments`. Endings such as `>` and `]` use the fallback.
+    /// Recheck this condition and the `}` check in `constant` when either
+    /// normalization rule changes.
     fn open_list(&mut self, in_value: bool) -> Step {
         if !self.print || !self.emit || in_value {
             return Ok(());
