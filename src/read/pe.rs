@@ -50,6 +50,75 @@ const PROCEDURE_KINDS: [u16; 8] = [
 /// `SymbolData::Public`.
 const PUBLIC_KINDS: [u16; 2] = [0x110e, 0x1009];
 
+// The file reader already owns the PDB bytes. A SourceView must be
+// 'static, so a view keeps the input alive without copying its pages.
+// The borrowed public API still uses the default source for its views.
+#[derive(Clone)]
+pub(super) enum PdbSource<'a> {
+    Borrowed(&'a [u8]),
+    Owned(std::sync::Arc<Vec<u8>>),
+}
+
+impl PdbSource<'_> {
+    pub(super) fn owned(bytes: Vec<u8>) -> Self {
+        Self::Owned(std::sync::Arc::new(bytes))
+    }
+}
+
+impl AsRef<[u8]> for PdbSource<'_> {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+impl std::fmt::Debug for PdbSource<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PdbSource")
+            .field(&self.as_ref().len())
+            .finish()
+    }
+}
+
+impl<'a> pdb2::Source<'a> for PdbSource<'a> {
+    fn view(
+        &mut self,
+        slices: &[pdb2::SourceSlice],
+    ) -> std::io::Result<Box<dyn pdb2::SourceView<'a> + Send + Sync>> {
+        if let (Self::Owned(bytes), [slice]) = (&*self, slices)
+            && let Ok(start) = usize::try_from(slice.offset)
+            && let Some(end) = start.checked_add(slice.size)
+            && end <= bytes.len()
+        {
+            return Ok(Box::new(PdbSpan {
+                bytes: bytes.clone(),
+                range: start..end,
+            }));
+        }
+        // Fragmented streams and bad ranges retain the default read behavior.
+        pdb2::Source::view(&mut std::io::Cursor::new(self.clone()), slices)
+    }
+}
+
+struct PdbSpan {
+    bytes: std::sync::Arc<Vec<u8>>,
+    range: std::ops::Range<usize>,
+}
+
+impl std::fmt::Debug for PdbSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PdbSpan").field(&self.range).finish()
+    }
+}
+
+impl pdb2::SourceView<'_> for PdbSpan {
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[self.range.clone()]
+    }
+}
+
 fn pdb_error(error: pdb2::Error) -> Error {
     Error::new(ErrorKind::Pdb, "cannot read the PDB").with_source(error)
 }
@@ -67,7 +136,7 @@ fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
 /// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
 pub(super) fn text_section(
     image: &[u8],
-    pdb: &[u8],
+    pdb: PdbSource<'_>,
 ) -> Result<Option<TextSection<'static>>, Error> {
     let file = parse(image)?;
     if file.format() != BinaryFormat::Pe {
@@ -96,7 +165,7 @@ pub(super) fn text_section(
         )
     })?;
 
-    let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
+    let mut pdb = pdb2::PDB::open(pdb).map_err(pdb_error)?;
     let information = pdb.pdb_information().map_err(pdb_error)?;
     let (guid, info_age) = (information.guid.to_bytes_le(), information.age);
     if guid != codeview.guid() {
@@ -371,5 +440,43 @@ fn pdb_alias_order_does_not_change_the_selected_name() {
         }
         keep_symbol(symbols.entry(12), u64::MAX, "B-public".into(), true);
         assert_eq!(symbols[&12], (16, "a".to_owned(), true));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pdb_source_borrows_one_contiguous_slice() {
+    use pdb2::{Source, SourceSlice};
+
+    let data = b"0123456789";
+    let owned = data.to_vec();
+    let pointer = owned.as_ptr().wrapping_add(2);
+    let mut source = PdbSource::owned(owned);
+    let slice = SourceSlice { offset: 2, size: 5 };
+    let view = source.view(&[slice]).unwrap();
+    assert_eq!(view.as_slice().as_ptr(), pointer);
+    drop(source);
+    assert_eq!(view.as_slice(), &data[2..7]);
+    let mut source = PdbSource::owned(data.to_vec());
+
+    for slices in [
+        vec![slice, SourceSlice { offset: 0, size: 1 }, slice],
+        vec![SourceSlice { offset: 9, size: 2 }],
+        vec![SourceSlice {
+            offset: 20,
+            size: 0,
+        }],
+        vec![],
+    ] {
+        let expected = std::io::Cursor::new(data).view(&slices);
+        let actual = source.view(&slices);
+        match (expected, actual) {
+            (Ok(expected), Ok(actual)) => assert_eq!(actual.as_slice(), expected.as_slice()),
+            (Err(expected), Err(actual)) => {
+                assert_eq!(actual.kind(), expected.kind());
+                assert_eq!(actual.to_string(), expected.to_string());
+            }
+            (expected, actual) => panic!("{expected:?} != {actual:?}"),
+        }
     }
 }

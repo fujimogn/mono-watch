@@ -122,6 +122,10 @@ pub fn analyze(data: &[u8]) -> Result<Analysis, Error> {
 /// As [`analyze`], and also when the PDB is not the one the executable was
 /// linked with or lacks the debug information that names the copies.
 pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, Error> {
+    analyze_pe_source(image, pe::PdbSource::Borrowed(pdb))
+}
+
+fn analyze_pe_source(image: &[u8], pdb: pe::PdbSource<'_>) -> Result<Analysis, Error> {
     let section = pe::text_section(image, pdb)?.ok_or_else(|| {
         Error::new(
             ErrorKind::Pdb,
@@ -168,7 +172,8 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
                 Error::io("read", path, error)
             }
         })?;
-        return analyze_pe(&data, &pdb).map_err(|error| error.with_path(path));
+        return analyze_pe_source(&data, pe::PdbSource::owned(pdb))
+            .map_err(|error| error.with_path(path));
     }
     let mut failure = None;
     for path in pdb_candidates(&named, binary) {
@@ -188,7 +193,7 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
                 continue;
             }
         };
-        let error = match pe::text_section(&data, &pdb) {
+        let error = match pe::text_section(&data, pe::PdbSource::owned(pdb)) {
             Ok(Some(section)) => return Ok(group(section, data.len() as u64)),
             Ok(None) => Error::new(
                 ErrorKind::Pdb,
