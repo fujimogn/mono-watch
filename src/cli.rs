@@ -24,6 +24,7 @@ options of every command:
       --filter <REGEX>      list only functions whose name matches (\\w, \\d
                             and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
+                            JSON fields: https://github.com/fujimogn/mono-watch/blob/main/docs/reference.md#report-json-keys
 
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit
