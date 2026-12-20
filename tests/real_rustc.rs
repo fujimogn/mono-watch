@@ -714,11 +714,8 @@ fn pe_requires_the_age_of_the_original_link_in_addition_to_its_guid() {
     let binary = build(&dir, "app", PROGRAM);
     let mut image = std::fs::read(&binary).unwrap();
     let pdb_bytes = std::fs::read(binary.with_extension("pdb")).unwrap();
-    let cv = object::File::parse(image.as_slice())
-        .unwrap()
-        .pdb_info()
-        .unwrap()
-        .unwrap();
+    let file = object::File::parse(image.as_slice()).unwrap();
+    let cv = file.pdb_info().unwrap().unwrap();
     let age = cv.age();
     let guid = cv.guid();
     let mut pdb = pdb2::PDB::open(std::io::Cursor::new(&pdb_bytes)).unwrap();
