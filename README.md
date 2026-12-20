@@ -23,7 +23,9 @@ to see how much each group grew or shrank.
 <a name="a-minimal-example"></a>
 
 In a Cargo project with a binary named `app`, build without stripping
-symbols. On Windows, enable line tables and use `target/release/app.exe`.
+symbols. On Windows, enable
+[line tables](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/reference.md#windows)
+and use `target/release/app.exe`.
 
 ```sh
 cargo install mono-watch --locked
@@ -83,6 +85,8 @@ A copy inlined everywhere has no separate symbol and is outside the count.
 
 ## Commands
 
+Inspect a build, compare two builds, or save a baseline for later.
+
 | Command | What it does | Example |
 | --- | --- | --- |
 | `show` | Inspect one executable. | `mono-watch show target/release/app` |
@@ -102,8 +106,15 @@ mono-watch track target/release/app --name app --triple "$(rustc --print host-tu
   --commit "$(git rev-parse HEAD)" --cache-dir records
 ```
 
-The [reference](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/reference.md)
-covers every option, JSON output, and comparing with a saved base.
+A comparison says whether the baseline came from an executable or a record.
+If the saved grouping rules are unknown or differ, the report still gives
+the change in total code size. Re-record both executables with the same
+mono-watch version to compare individual functions.
+
+See the [reference](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/reference.md)
+for report fields and options, or the
+[migration guide](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/migrate-to-0-3.md)
+if your scripts read the JSON.
 
 <a name="read-linux-macos-and-windows-executables-with-no-extra-tool"></a>
 
@@ -119,7 +130,7 @@ These targets are tested on every change. Stable Rust is enough.
 
 ## As a library
 
-Add `mono-watch = "0.2"` to `[dependencies]`. See the [Rust API](https://docs.rs/mono-watch).
+Add `mono-watch = "0.3"` to `[dependencies]`. See the [Rust API](https://docs.rs/mono-watch).
 
 ```rust
 use mono_watch::{ReadOptions, analyze_file};

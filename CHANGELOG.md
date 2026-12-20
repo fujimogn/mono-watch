@@ -7,6 +7,23 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.3.0]
+
+### Fixed
+
+- Keep baselines for different executable names or commit labels from being
+  used in place of one another, even when their old cache paths were identical.
+- Show the total code-size change when the saved builds used different or
+  unknown grouping rules. Re-record both builds to compare individual groups.
+
+### Changed
+
+- Report whether a baseline came from an executable or a saved record, and
+  show when a function's crate attribution changed.
+- Write schema 2 reports and new CLI records. Earlier records still open.
+  If a script reads JSON, or if you share a cache with an older version,
+  see the [migration guide](docs/migrate-to-0-3.md).
+
 ## [0.2.2] - 2026-12-20
 
 ### Changed
@@ -145,7 +162,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...v0.2.0
