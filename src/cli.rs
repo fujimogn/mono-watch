@@ -26,7 +26,8 @@ options of every command:
       --format <FORMAT>     text (default) or json
                             JSON fields: https://github.com/fujimogn/mono-watch/blob/main/docs/reference.md#report-json-keys
       --crate-attribution <MODE>
-                            type (default) or trait
+                            type (default): use the crate of the self type
+                            trait: use the crate that defines the trait
 
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit

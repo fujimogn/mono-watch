@@ -246,23 +246,36 @@ fn explicit_attribution_labels_the_existing_report_schema() {
             assert_eq!(json, default);
         }
 
-        let text = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
-            .current_dir(&dir)
-            .args([
-                "diff",
-                "base.json",
-                "head.json",
-                "--crate-attribution",
-                mode,
-            ])
-            .output()
-            .unwrap();
-        assert!(text.status.success(), "{text:?}");
-        assert!(
-            String::from_utf8(text.stdout)
-                .unwrap()
-                .contains(&format!("crate attribution: {mode}"))
-        );
+        let attribution = if mode == "trait" {
+            "  crate attribution: trait (? = unknown)"
+        } else {
+            "  crate attribution: type"
+        };
+        for (args, heading, baseline) in [
+            (
+                ["diff", "base.json", "head.json"].as_slice(),
+                "mono-watch: app (target, rustc rustc)",
+                "  base base",
+            ),
+            (
+                ["show", "head"].as_slice(),
+                "mono-watch: head",
+                "  base: none",
+            ),
+        ] {
+            let text = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+                .current_dir(&dir)
+                .args(args)
+                .args(["--crate-attribution", mode])
+                .output()
+                .unwrap();
+            assert!(text.status.success(), "{text:?}");
+            let stdout = String::from_utf8(text.stdout).unwrap();
+            assert!(
+                stdout.starts_with(&format!("{heading}\n{attribution}\n{baseline}\n")),
+                "{stdout}"
+            );
+        }
     }
 }
 
@@ -271,6 +284,7 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trait-attribution");
     let serde_key = "<core::marker::PhantomData as serde_core::de::DeserializeSeed>::deserialize";
     let nested_key = "<<app::Type as inner::Trait>::Result as core::fmt::Display>::fmt";
+    let arrow_key = "<fn(u8) -> app::T as dep::Tr>::run";
     let unknown_key = "<app::Type as Trait>::run";
     let removed_key = "<app::Type as serde_core::other::Trait>::removed";
     let same_key = "<app::Type as serde_core::other::Trait>::same";
@@ -286,6 +300,7 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
             [
                 (serde_key, 24),
                 (nested_key, 16),
+                (arrow_key, 4),
                 (unknown_key, 8),
                 ("app::inherent", 4),
                 ("<app::Type>::run", 4),
@@ -304,6 +319,9 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
                 let mut group = template.clone();
                 group.key = key.into();
                 group.bytes = bytes;
+                if key == arrow_key {
+                    group.copies = 2;
+                }
                 group
             })
             .collect();
@@ -329,6 +347,7 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
     for (key, name, class) in [
         (serde_key, "serde_core", "own"),
         (nested_key, "std", "std"),
+        (arrow_key, "dep", "other"),
         (unknown_key, "?", "other"),
         ("app::inherent", "new_owner", "other"),
         ("<app::Type>::run", "new_owner", "other"),
@@ -380,6 +399,15 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("[crate: serde_core]"), "{text}");
     assert!(text.contains("[crate: ?]"), "{text}");
+    let (_, duplicates) = text
+        .split_once(" duplicated (2+ copies, by total size)\n")
+        .unwrap();
+    assert!(
+        duplicates
+            .lines()
+            .any(|line| line.ends_with(&format!("{arrow_key}  [crate: dep]"))),
+        "{duplicates}"
+    );
 }
 
 #[test]

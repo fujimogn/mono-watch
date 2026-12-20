@@ -191,7 +191,8 @@ impl<'a> Base<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CrateAttribution {
-    /// Use the crate already associated with each group.
+    /// Keep the crate already associated with each group. For a qualified
+    /// method, this is the crate of the self type when known.
     Type,
     /// Use the defining crate of a qualified method's trait when known.
     Trait,
@@ -226,7 +227,8 @@ pub struct RenderOptions {
     /// (text section, breakdown) always count everything.
     pub scope: Scope,
     /// An explicitly selected attribution mode. By default, use the
-    /// recorded crates and omit the mode from the report.
+    /// recorded crates and omit the mode from the report. This affects only
+    /// rendering. [`crate::breakdown()`] still uses the recorded crates.
     pub crate_attribution: Option<CrateAttribution>,
     filter: Option<regex_lite::Regex>,
 }

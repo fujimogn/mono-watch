@@ -215,7 +215,7 @@ built otherwise is `base: missing`.
 | `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
 | `--filter <regex>` | none | list only functions whose name (the group key, such as `app::describe`) matches this regular expression ([`regex-lite` syntax](https://docs.rs/regex-lite/0.1/regex_lite/#syntax), the `regex` syntax with `\w`, `\d`, `\s` and case folding ASCII only; literals and `.` match any character; unanchored, so use `^app::` for a prefix) |
 | `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |
-| `--crate-attribution <mode>` | `type` | attribution by type or trait |
+| `--crate-attribution <mode>` | `type` | attribution by the self type's crate or the trait's defining crate |
 | `--help`, `-h` | | print the usage of the command and exit 0 |
 | `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
 
@@ -226,9 +226,10 @@ view preserves the recorded crate for ordinary paths and displays unknown
 crates as `?` (class `other`). The selected view drives the crate breakdown,
 scope and change rows. The filter still matches the function key. Saved
 records use the original attribution in both modes.
-Legacy spellings such as `<impl Trait for Type>` also retain their recorded
-crate. The same implementation can have different report attribution in
-legacy and v0 symbols.
+Trait mode needs a qualified trait path in the symbol. Spellings that do
+not expose that path in the expected form retain their recorded crate,
+such as legacy `module::<impl Trait for Type>::method` names and
+CodeView-style `impl$N` names.
 
 ### `show` and `diff`
 

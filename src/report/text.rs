@@ -92,7 +92,7 @@ fn write_report(
         } else {
             ""
         };
-        let _ = writeln!(out, "  crate attribution: {}{unknown}", mode.as_str());
+        let _ = write!(out, "\n  crate attribution: {}{unknown}", mode.as_str());
     }
     write_base(&mut out, head, base);
     write_totals(&mut out, analysis, base.text_before(), options, own_given);
