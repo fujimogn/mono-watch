@@ -177,3 +177,43 @@ fn reports_match_the_released_cli_byte_for_byte() {
         assert_eq!(Some(&output), expected.get(&name), "CLI report {name}");
     }
 }
+
+#[test]
+fn track_reports_write_failures_without_changing_json_stdout() {
+    let scratch = Scratch::new();
+    write_inputs(&scratch.0);
+    fs::write(scratch.0.join("blocked"), b"a file, not a directory").unwrap();
+    let output = capture(
+        env!("CARGO_BIN_EXE_mono-watch"),
+        &scratch.0,
+        &[
+            "track",
+            "app",
+            "--name",
+            "app",
+            "--triple",
+            "x86_64-unknown-linux-gnu",
+            "--rustc",
+            "rustc 1.89.0",
+            "--build-conditions",
+            "release",
+            "--commit",
+            HEAD,
+            "--cache-dir",
+            "cache",
+            "--record-out",
+            "blocked/record.json",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(output["exit"], 0);
+    let report: Value = serde_json::from_str(output["stdout"].as_str().unwrap()).unwrap();
+    assert_eq!(report["format"], "mono-watch-report");
+    let notes = output["stderr"].as_str().unwrap();
+    assert_eq!(notes.lines().count(), 1, "{notes}");
+    assert!(
+        notes.starts_with("mono-watch: note: record not written: "),
+        "{notes}"
+    );
+}

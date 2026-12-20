@@ -20,6 +20,8 @@ mod cli;
 
 use cli::{Diff, Display, Format, Request, Show, Track};
 
+const EXIT_USAGE: u8 = 2;
+
 fn main() -> ExitCode {
     let request = match cli::parse(std::env::args_os().skip(1)) {
         Ok(request) => request,
@@ -28,7 +30,7 @@ fn main() -> ExitCode {
                 "mono-watch: {}\n\nFor more information, try '--help'.",
                 error.reason
             );
-            return ExitCode::from(2);
+            return ExitCode::from(EXIT_USAGE);
         }
     };
     let display = match &request {
@@ -154,7 +156,7 @@ fn run_show(show: &Show) -> Result<String, Failure> {
 }
 
 /// Old records and legacy symbols may have closure keys without ordinals.
-fn note_closure_keys(comparison: &Comparison) {
+fn closure_keys_differ(comparison: &Comparison) -> bool {
     let unnumbered: std::collections::BTreeMap<_, _> = comparison
         .changes
         .iter()
@@ -162,17 +164,21 @@ fn note_closure_keys(comparison: &Comparison) {
         .map(|change| (change.key.as_str(), change))
         .collect();
     if unnumbered.is_empty() {
-        return;
+        return false;
     }
     let numbered = regex_lite::Regex::new(r"\{closure#[0-9]+\}").expect("closure marker");
-    if comparison.changes.iter().any(|change| {
+    comparison.changes.iter().any(|change| {
         let old_key = numbered.replace_all(&change.key, "{closure}");
         old_key != change.key
             && unnumbered.get(old_key.as_ref()).is_some_and(|old| {
                 (old.before_copies > 0 && change.after_copies > 0)
                     || (old.after_copies > 0 && change.before_copies > 0)
             })
-    }) {
+    })
+}
+
+fn note_closure_keys(comparison: &Comparison) {
+    if closure_keys_differ(comparison) {
         eprintln!(
             "mono-watch: note: closure keys differ in numbering; regenerate both records from their executables with the same mono-watch version before comparing closure groups"
         );
@@ -209,24 +215,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         .base
         .as_deref()
         .map(|commit| (commit, cache.load(&head.conditions, commit)));
-    // Writing is a side effect of the report; a failure is noted in it.
-    let mut notes = Vec::new();
-    let (saved, written) = match (track.record, track.record_out.as_deref()) {
-        (true, Some(path)) => {
-            let cached = cache.path(&head.conditions, &head.commit);
-            let [saved, written] = head.write_to_paths([&cached, path]);
-            (saved, written)
-        }
-        (true, None) => (cache.store(&head).map(|_| ()), Ok(())),
-        (false, Some(path)) => (Ok(()), head.write_to(path)),
-        (false, None) => (Ok(()), Ok(())),
-    };
-    if let Err(reason) = saved {
-        notes.push(format!("  note: record not saved: {}\n", reason.report()));
-    }
-    if let Err(reason) = written {
-        notes.push(format!("  note: record not written: {}\n", reason.report()));
-    }
+    let notes = save_track_records(track, &head, &cache);
     let comparison;
     let base = match &loaded {
         None => Base::NotGiven,
@@ -244,12 +233,38 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         Some((commit, _)) => Base::Missing { commit },
     };
     let mut report = render(&head, base, &track.display);
-    match track.display.format {
-        Format::Text => report.extend(notes),
-        // stdout stays one JSON document; the notes go to stderr.
-        Format::Json => notes
-            .iter()
-            .for_each(|note| eprint!("mono-watch: {}", note.trim_start())),
+    for note in notes {
+        match track.display.format {
+            Format::Text => {
+                report.push_str("  note: ");
+                report.push_str(&note);
+                report.push('\n');
+            }
+            // stdout stays one JSON document; the notes go to stderr.
+            Format::Json => eprintln!("mono-watch: note: {note}"),
+        }
     }
     Ok(report)
+}
+
+fn save_track_records(track: &Track, head: &Record, cache: &Cache) -> Vec<String> {
+    // Writing is a side effect of the report; a failure is noted in it.
+    let mut notes = Vec::new();
+    let (saved, written) = match (track.record, track.record_out.as_deref()) {
+        (true, Some(path)) => {
+            let cached = cache.path(&head.conditions, &head.commit);
+            let [saved, written] = head.write_to_paths([&cached, path]);
+            (saved, written)
+        }
+        (true, None) => (cache.store(head).map(|_| ()), Ok(())),
+        (false, Some(path)) => (Ok(()), head.write_to(path)),
+        (false, None) => (Ok(()), Ok(())),
+    };
+    if let Err(reason) = saved {
+        notes.push(format!("record not saved: {}", reason.report()));
+    }
+    if let Err(reason) = written {
+        notes.push(format!("record not written: {}", reason.report()));
+    }
+    notes
 }
