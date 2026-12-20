@@ -12,8 +12,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, BaseSource, Cache, Comparison, Conditions, Error, Lookup, ReadOptions, Record,
-    analyze_file, compare, render_json, render_text,
+    Base, BaseSource, Cache, Comparison, Conditions, Error, Lookup, MeasuredBase, ReadOptions,
+    Record, analyze_file, render_json, render_text,
 };
 
 mod cli;
@@ -106,7 +106,7 @@ fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis).with_current_grouping_rules())
+    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis))
 }
 
 fn failure(path: &Path, error: &Error) -> Failure {
@@ -155,7 +155,7 @@ fn run_show(show: &Show) -> Result<String, Failure> {
     Ok(render(&head, Base::NotGiven, &show.display))
 }
 
-/// Old records and legacy symbols may have closure keys without ordinals.
+/// A legacy symbol can omit the ordinal that a v0 symbol records.
 fn closure_keys_differ(comparison: &Comparison) -> bool {
     let unnumbered: std::collections::BTreeMap<_, _> = comparison
         .changes
@@ -177,32 +177,23 @@ fn closure_keys_differ(comparison: &Comparison) -> bool {
     })
 }
 
-fn note_closure_keys(comparison: &Comparison) {
-    if closure_keys_differ(comparison) {
+fn note_closure_keys(comparison: Option<&Comparison>) {
+    if comparison.is_some_and(closure_keys_differ) {
         eprintln!(
-            "mono-watch: note: closure keys differ in numbering; regenerate both records from their executables with the same mono-watch version before comparing closure groups"
+            "mono-watch: note: closure keys differ in numbering; legacy Rust symbols may omit ordinals. Compare closure groups only when both inputs use comparable symbol names"
         );
     }
-}
-
-fn compare_records(base: &Record, head: &Record) -> Option<Comparison> {
-    if base.grouping_rules().is_none() || base.grouping_rules() != head.grouping_rules() {
-        return None;
-    }
-    let comparison = compare(&base.analysis, &head.analysis);
-    note_closure_keys(&comparison);
-    Some(comparison)
 }
 
 fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let (old, source) = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
     let (new, _) = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
-    let comparison = compare_records(&old, &new);
+    let measured = MeasuredBase::new(&old, &new);
+    note_closure_keys(measured.comparison());
     let base = Base::Measured {
-        record: &old,
+        base: &measured,
         source,
         path: Some(diff.old.as_path()),
-        comparison: comparison.as_ref(),
     };
     Ok(render(&new, base, &diff.display))
 }
@@ -216,23 +207,23 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     );
     let analysis = analyze_file(&track.file, &read_options(track.pdb.as_deref()))
         .map_err(|e| (track.name.clone(), e.report()))?;
-    let head = Record::new(conditions, &track.commit, analysis).with_current_grouping_rules();
+    let head = Record::new(conditions, &track.commit, analysis);
     let cache = Cache::new(&track.cache_dir);
     let loaded = track
         .base
         .as_deref()
         .map(|commit| (commit, cache.load(&head.conditions, commit)));
     let notes = save_track_records(track, &head, &cache);
-    let comparison;
+    let measured;
     let base = match &loaded {
         None => Base::NotGiven,
         Some((_, Lookup::Found(base))) => {
-            comparison = compare_records(base, &head);
+            measured = MeasuredBase::new(base, &head);
+            note_closure_keys(measured.comparison());
             Base::Measured {
-                record: base,
+                base: &measured,
                 source: BaseSource::Record,
                 path: None,
-                comparison: comparison.as_ref(),
             }
         }
         Some((commit, Lookup::Unreadable { error, .. })) => Base::Unreadable { commit, error },

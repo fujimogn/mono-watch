@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::group::{Keys, crate_of};
+use crate::group::{GROUPING_RULES, Keys, crate_of};
 
 /// What one executable contains, grouped by function.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,6 +20,7 @@ pub struct Analysis {
     pub counted_bytes: u64,
     /// Sorted by bytes (descending), then key.
     pub groups: Vec<Group>,
+    pub(crate) grouping_rules: Option<u64>,
 }
 
 impl Analysis {
@@ -125,6 +126,7 @@ pub(crate) fn group_functions(text: TextSection<'_>, file_bytes: u64) -> Analysi
         .collect();
     groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
     Analysis {
+        grouping_rules: Some(GROUPING_RULES),
         section,
         size_source: Some(size_source),
         text_bytes,

@@ -17,6 +17,7 @@ pub(crate) fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -
         Conditions::new("app", "aarch64-apple-darwin", "1.100.1", conditions),
         "0123456789abcdef",
         Analysis {
+            grouping_rules: None,
             section: "__text".to_owned(),
             size_source: None,
             text_bytes: text,

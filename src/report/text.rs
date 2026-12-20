@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::{Agreement, Base, Condition, Grouping, RenderOptions, agreement, class, grouping};
+use super::{Agreement, Base, Condition, Grouping, RenderOptions, agreement, class};
 use crate::analysis::Analysis;
 use crate::classify::{Scope, breakdown};
 use crate::compare::{Comparison, signed};
@@ -66,7 +66,7 @@ const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure 
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
     let mut out = String::new();
-    let comparison = base.comparison(head);
+    let comparison = base.comparison();
     write_heading(&mut out, &head.conditions);
     write_base(&mut out, head, base);
     write_totals(&mut out, &head.analysis, base.text_before(), options);
@@ -116,25 +116,25 @@ fn write_base(out: &mut String, head: &Record, base: Base<'_>) {
             format!("base: unreadable ({}): {}", short(commit), error.report())
         }
         Base::NotGiven => "base: none".to_owned(),
-        Base::Measured { record, path, .. } if record.commit.is_empty() => {
+        Base::Measured { base, path, .. } if base.record.commit.is_empty() => {
             format!(
                 "base {}",
                 path.map_or_else(
-                    || record.conditions.name.clone(),
+                    || base.record.conditions.name.clone(),
                     |path| path.display().to_string()
                 )
             )
         }
-        Base::Measured { record, .. } => format!("base {}", short(&record.commit)),
+        Base::Measured { base, .. } => format!("base {}", short(&base.record.commit)),
     };
     let _ = writeln!(out, "\n  {base_text}");
-    if let Base::Measured { record, source, .. } = base {
+    if let Base::Measured { base, source, .. } = base {
         let _ = writeln!(out, "  base source: {}", source.as_str());
-        let rules = grouping(head, record);
+        let rules = base.grouping;
         if rules != Grouping::Same {
             let _ = writeln!(
                 out,
-                "  grouping rules: {}; re-record both executables with the same mono-watch version to compare groups",
+                "  grouping rules: {}; per-function changes omitted. Re-record both executables with the same mono-watch version to compare groups.",
                 rules.as_str()
             );
         }
@@ -242,19 +242,23 @@ fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOp
             options.lists_all() || is_listed(options, &x.key, x.crate_name().unwrap_or("?"))
         })
         .collect();
-    for change in &changes {
-        let (Some(before), Some(after)) = (change.before_crate(), change.after_crate()) else {
-            continue;
-        };
-        if before != after {
-            let _ = writeln!(
-                out,
-                "  crate changed: {} ({} -> {})",
-                visible_name(&change.key),
-                visible_name(before),
-                visible_name(after)
-            );
-        }
+    let mut ownership = changes.iter().filter_map(|change| {
+        let before = change.before_crate()?;
+        let after = change.after_crate()?;
+        (before != after).then_some((change, before, after))
+    });
+    for (change, before, after) in ownership.by_ref().take(rows(top_increase)) {
+        let _ = writeln!(
+            out,
+            "  crate changed: {} ({} -> {})",
+            visible_name(&change.key),
+            visible_name(before),
+            visible_name(after)
+        );
+    }
+    let omitted = ownership.count();
+    if omitted > 0 {
+        let _ = writeln!(out, "  {omitted} more crate changes omitted");
     }
     let _ = writeln!(out, "  {} increases", count_label(top_increase));
     let increases: Vec<_> = changes

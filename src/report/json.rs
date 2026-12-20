@@ -1,6 +1,6 @@
 //! The machine-readable report: `format` `mono-watch-report`, schema 2.
 
-use super::{Agreement, Base, Condition, RenderOptions, agreement, class, grouping, known};
+use super::{Agreement, Base, Condition, RenderOptions, agreement, class, known};
 use crate::analysis::Analysis;
 use crate::classify::breakdown;
 use crate::compare::{Comparison, signed};
@@ -16,7 +16,7 @@ const SCHEMA: u64 = 2;
 #[must_use]
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
     let analysis = &head.analysis;
-    let comparison = base.comparison(head);
+    let comparison = base.comparison();
     let mut out = Out::with_capacity(512 + 128 * analysis.groups.len());
     out.raw("{");
     out.text("format", "mono-watch-report");
@@ -89,7 +89,9 @@ fn write_base(out: &mut Out, head: &Record, base: Base<'_>, comparison: Option<&
             ("unreadable", Some(commit), None, Some(error.report()))
         }
         Base::Found { commit, path, .. } => ("found", Some(commit), path, None),
-        Base::Measured { record, path, .. } => ("found", Some(record.commit.as_str()), path, None),
+        Base::Measured { base, path, .. } => {
+            ("found", Some(base.record.commit.as_str()), path, None)
+        }
     };
     out.text("status", status);
     out.nonempty_text("commit", commit.unwrap_or_default());
@@ -99,10 +101,10 @@ fn write_base(out: &mut Out, head: &Record, base: Base<'_>, comparison: Option<&
     );
     out.optional_text("reason", reason.as_deref());
 
-    if let Base::Measured { record, source, .. } = base {
+    if let Base::Measured { base, source, .. } = base {
         out.text("source", source.as_str());
-        out.text("grouping", grouping(head, record).as_str());
-        write_rules(out, record);
+        out.text("grouping", base.grouping.as_str());
+        write_rules(out, base.record);
     } else {
         out.optional_text("source", (status == "found").then_some("unknown"));
         out.optional_text("grouping", (status == "found").then_some("unknown"));

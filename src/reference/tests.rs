@@ -128,8 +128,10 @@ fn this_test_binary_reads_and_groups_as_before() {
         .filter(|name| crate::group::group_key(name) != group_key(name))
         .collect();
     assert!(differing.is_empty(), "keys differ for {differing:?}");
-    let analysis = crate::analyze(&data).expect("analyze");
+    let mut analysis = crate::analyze(&data).expect("analyze");
     assert_eq!(analysis, group(before, data.len() as u64));
+    // The reference serializes the legacy format, which has no revision.
+    analysis.grouping_rules = None;
     let record = record("test", analysis);
     assert_eq!(record.to_json_string(), json(&record));
 }
@@ -180,6 +182,7 @@ fn json_matches_the_value_output_on_awkward_strings() {
             })
             .collect();
         let analysis = Analysis {
+            grouping_rules: None,
             section: text(),
             size_source: None,
             text_bytes: u64::MAX,
@@ -198,6 +201,7 @@ fn json_matches_the_value_output_on_awkward_strings() {
     let empty = record(
         "x",
         Analysis {
+            grouping_rules: None,
             section: ".text".to_owned(),
             size_source: None,
             text_bytes: 0,

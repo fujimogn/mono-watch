@@ -1,7 +1,7 @@
 //! The report of one executable: a table for people, JSON for programs.
 
 use crate::classify::{Class, Scope, classify};
-use crate::compare::Comparison;
+use crate::compare::{Comparison, compare};
 use crate::error::Error;
 use crate::record::{Conditions, Record};
 
@@ -31,10 +31,9 @@ pub enum Base<'a> {
     /// known grouping rules. A baseline still provides a text-section total
     /// when a group comparison is omitted.
     Measured {
-        record: &'a Record,
+        base: &'a MeasuredBase<'a>,
         source: BaseSource,
         path: Option<&'a std::path::Path>,
-        comparison: Option<&'a Comparison>,
     },
 }
 
@@ -73,11 +72,37 @@ impl Grouping {
     }
 }
 
-fn grouping(head: &Record, base: &Record) -> Grouping {
-    match (head.grouping_rules(), base.grouping_rules()) {
-        (Some(head), Some(base)) if head == base => Grouping::Same,
-        (Some(_), Some(_)) => Grouping::Differ,
-        _ => Grouping::Unknown,
+/// A baseline evaluated against the record that will be rendered as the
+/// current result. Section sizes are available even when groups cannot be
+/// compared.
+#[derive(Debug)]
+pub struct MeasuredBase<'a> {
+    record: &'a Record,
+    grouping: Grouping,
+    comparison: Option<Comparison>,
+}
+
+impl<'a> MeasuredBase<'a> {
+    #[must_use]
+    pub fn new(record: &'a Record, head: &Record) -> Self {
+        let grouping = match (record.grouping_rules(), head.grouping_rules()) {
+            (Some(base), Some(head)) if base == head => Grouping::Same,
+            (Some(_), Some(_)) => Grouping::Differ,
+            _ => Grouping::Unknown,
+        };
+        let comparison =
+            (grouping == Grouping::Same).then(|| compare(&record.analysis, &head.analysis));
+        Self {
+            record,
+            grouping,
+            comparison,
+        }
+    }
+
+    /// The group-level comparison when both records use the same known rules.
+    #[must_use]
+    pub fn comparison(&self) -> Option<&Comparison> {
+        self.comparison.as_ref()
     }
 }
 
@@ -132,12 +157,10 @@ pub(crate) fn known(conditions: &Conditions) -> bool {
 }
 
 impl<'a> Base<'a> {
-    fn comparison(self, head: &Record) -> Option<&'a Comparison> {
+    fn comparison(self) -> Option<&'a Comparison> {
         match self {
             Self::Found { comparison, .. } => Some(comparison),
-            Self::Measured {
-                record, comparison, ..
-            } if grouping(head, record) == Grouping::Same => comparison,
+            Self::Measured { base, .. } => base.comparison(),
             _ => None,
         }
     }
@@ -146,10 +169,10 @@ impl<'a> Base<'a> {
         match self {
             Self::Found { conditions, .. } => conditions,
             Self::Measured {
-                record,
+                base,
                 source: BaseSource::Record,
                 ..
-            } => Some(&record.conditions),
+            } => Some(&base.record.conditions),
             _ => None,
         }
     }
@@ -157,7 +180,7 @@ impl<'a> Base<'a> {
     fn text_before(self) -> Option<u64> {
         match self {
             Self::Found { comparison, .. } => Some(comparison.text_before),
-            Self::Measured { record, .. } => Some(record.analysis.text_bytes),
+            Self::Measured { base, .. } => Some(base.record.analysis.text_bytes),
             _ => None,
         }
     }

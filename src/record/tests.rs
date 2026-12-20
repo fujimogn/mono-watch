@@ -192,7 +192,8 @@ fn a_cache_path_collision_does_not_select_another_record() {
         cache.load(&stored.conditions, &stored.commit),
         Lookup::Found(ref legacy) if legacy == &stored && legacy.grouping_rules().is_none()
     ));
-    let upgraded = stored.clone().with_current_grouping_rules();
+    let mut upgraded = stored.clone();
+    upgraded.analysis.grouping_rules = Some(crate::group::GROUPING_RULES);
     assert_ne!(cache.store(&upgraded).unwrap(), path);
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -206,6 +207,7 @@ fn a_cache_path_collision_does_not_select_another_record() {
         assert_eq!(cache.path(conditions, commit), path);
         assert!(matches!(cache.load(conditions, commit), Lookup::Missing));
     }
+    std::fs::remove_dir_all(cache.dir).unwrap();
 }
 
 #[test]
@@ -275,7 +277,8 @@ fn a_record_at_the_requested_path_with_a_different_identity_is_missing() {
         std::process::id()
     ));
     let cache = Cache::new(&dir);
-    let original = record("release", 10, &[("app::a", 1, 10)]).with_current_grouping_rules();
+    let mut original = record("release", 10, &[("app::a", 1, 10)]);
+    original.analysis.grouping_rules = Some(crate::group::GROUPING_RULES);
     let path = cache.store(&original).unwrap();
     let mut colliding = original.clone();
     colliding.conditions.name.push_str("-other");
@@ -295,5 +298,39 @@ fn a_record_at_the_requested_path_with_a_different_identity_is_missing() {
         cache.load(&original.conditions, &original.commit),
         Lookup::Found(back) if back == original
     ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_current_cache_path_stays_fixed_across_grouping_revisions() {
+    let dir = std::env::temp_dir().join(format!("mono-watch-cache-key-{}", std::process::id()));
+    let cache = Cache::new(&dir);
+    let mut build = record("release", 10, &[("app::f", 1, 10)]);
+    build.conditions = Conditions::new("My App", "target", "compiler", "release");
+    build.commit = "A/B".into();
+    let expected = dir.join("@records-v2").join("my-app-4a070a025ae7052f.json");
+    for grouping_rules in [Some(1), None, Some(2)] {
+        build.analysis.grouping_rules = grouping_rules;
+        assert_eq!(cache.store(&build).unwrap(), expected);
+        assert!(matches!(
+            cache.load(&build.conditions, &build.commit),
+            Lookup::Found(loaded) if loaded == build
+        ));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn storing_an_explicit_copy_writes_the_same_record_as_the_cache() {
+    let dir = std::env::temp_dir().join(format!("mono-watch-cache-copy-{}", std::process::id()));
+    let cache = Cache::new(dir.join("cache"));
+    let build = record("release", 10, &[("app::f", 1, 10)]);
+    let out = dir.join("copy.json");
+    let (stored, copy) = cache.store_with_copy(&build, &out);
+    copy.unwrap();
+    assert_eq!(
+        std::fs::read(stored.unwrap()).unwrap(),
+        std::fs::read(out).unwrap()
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

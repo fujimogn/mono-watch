@@ -13,6 +13,7 @@ fn analysis(text: u64, groups: &[(&str, u64, u64)]) -> Analysis {
         .collect();
     let counted_bytes = groups.iter().map(|g| g.bytes).sum();
     Analysis {
+        grouping_rules: None,
         section: ".text".to_owned(),
         size_source: None,
         text_bytes: text,

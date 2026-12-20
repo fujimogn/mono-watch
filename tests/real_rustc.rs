@@ -153,8 +153,7 @@ fn records_are_compared_only_under_the_same_build_conditions() {
         mono_watch::Conditions::new("app", "t", "r", "rustflags="),
         "aaaaaaaaaaaa",
         base_analysis,
-    )
-    .with_current_grouping_rules();
+    );
     let base_record = mono_watch::Cache::new(&cache)
         .store(&base_record)
         .expect("locate base record");
@@ -222,16 +221,14 @@ fn an_unwritable_cache_still_gives_the_report_with_a_note() {
     }
 }
 
-/// Windows has no mode bits for a directory, so a file stands where the
-/// first directory under the cache has to be created.
+/// A file at the cache path blocks writes on Windows regardless of how
+/// records are laid out below it.
 #[cfg(windows)]
 #[test]
 fn an_unwritable_cache_still_gives_the_report_with_a_note() {
     let dir = scratch("unwritable");
     let cache = dir.join("cache");
-    std::fs::create_dir_all(&cache).expect("cache");
-    // The record goes under `<cache>/<triple>/...`; the triple is `t`.
-    std::fs::write(cache.join("t"), "").expect("block the triple directory");
+    std::fs::write(&cache, "").expect("block the cache directory");
     report_with_an_unwritable_cache(&dir, &cache);
 }
 
@@ -563,6 +560,8 @@ fn main() {
         .to_json_string(),
     )
     .unwrap();
+    old["schema"] = 1.into();
+    old.as_object_mut().unwrap().remove("grouping_rules");
     // A pre-0.2.1 record used an unnumbered key for this generic closure.
     let old_groups = old["groups"].as_array_mut().expect("record groups");
     let closure = old_groups
@@ -697,8 +696,7 @@ fn diff_reads_a_record_from_stdin() {
         mono_watch::Conditions::new("app", "", "", ""),
         "base",
         analysis,
-    )
-    .with_current_grouping_rules();
+    );
     let mut child = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
         .args(["diff", "-", binary.to_str().unwrap(), "--format", "json"])
         .stdin(Stdio::piped())

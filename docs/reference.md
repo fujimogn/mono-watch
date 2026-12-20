@@ -71,6 +71,12 @@ the functions that call them, and growth from them appears as
 `[inlined or unattributed]`. To count them, use `-Zprint-mono-items` on
 nightly or `cargo llvm-lines`.
 
+A comparison labels its baseline with `base source`. If its grouping rules
+are unknown or differ, a `grouping rules` line explains why per-function
+changes are omitted. The `crate changed` rows show changes in attribution,
+including changes with no byte delta. `--top-increase` limits those rows,
+and the report counts any rows it omits.
+
 ## Closure groups and older baselines
 
 Rust v0 symbols carry a closure ordinal. Since 0.2.1, two sites in the
@@ -141,8 +147,8 @@ your packaging step starts from.
 These are the statuses Cargo and clap-based tools use. A record that cannot
 be written is a note in the table, not a failure.
 
-Records are compared only when the target, `rustc` and build conditions are
-the same, so a toolchain update starts a new series instead of showing a
+`track --base` looks up records only when the target, `rustc` and build
+conditions are the same, so a toolchain update starts a new series instead of showing a
 false change.
 
 ### Track a build
@@ -188,7 +194,7 @@ turn it into these options.
 white space is `{`, and as an executable otherwise. A record is what `track`
 writes to the cache or to `--record-out`.
 
-`diff` compares two records even when they were built under other
+`diff` compares two records even when they were built under different
 conditions (another target, `rustc` or build conditions), since comparing
 before and after a toolchain update, or two profiles, is what it is for. It
 names every condition that differs, in the text
@@ -203,7 +209,7 @@ built otherwise is `base: missing`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `-n`, `--top <n>` | 20 | rows in the list of duplicated functions; 0 shows all |
-| `--top-increase <n>` | 5 | rows in the list of increases; 0 shows all |
+| `--top-increase <n>` | 5 | row limit for the increases and crate-change lists; 0 shows all |
 | `--own-crates <a,b>` | none | comma-separated crate names counted as your own (`-` is read as `_`); without it your code is counted as other |
 | `--std-crates <a,b>` | none | crates counted as `std` besides `core`, `alloc` and `std`, such as `rustc_demangle`, which the standard library links in (`-` is read as `_`); a crate given to both this and `--own-crates` counts as `std` |
 | `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
@@ -289,8 +295,8 @@ the comparable groups did not change. A null `changes` means no group
 comparison was made. A baseline can still provide `base.text_delta` when
 its grouping rules are unknown or differ from the target's.
 
-The format is `mono-watch-report`, schema 2. A reader should tolerate
-additional keys within a schema. The record JSON written by `track` is a
+The format is `mono-watch-report`, schema 2. Within a schema, existing
+keys keep their meaning and type. Readers should tolerate additional keys. The record JSON written by `track` is a
 separate format. Use `--record-out` to save it for another comparison.
 
 ### Report JSON keys
@@ -304,7 +310,7 @@ separate format. Use `--record-out` to save it for another comparison.
 | `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
 | `target.rustc` | string or null | `--rustc`; null when not known |
 | `target.build_conditions` | string or null | `--build-conditions`; null when not known |
-| `target.build_key` | string or null | the hash of the build conditions in the record path; null when not known |
+| `target.build_key` | string or null | a stable identifier for the build conditions, also used by the legacy cache layout; null when not known |
 | `target.commit` | string or null | `--commit`, or the commit of a record; null for an executable |
 | `target.grouping_rules` | number or null | grouping revision, or null when unknown |
 | `target.section` | string | `.text` (ELF, PE) or `__text` (Mach-O) |

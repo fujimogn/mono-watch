@@ -278,3 +278,53 @@ fn nested_discarded_brackets_match_the_reference() {
         }
     }
 }
+
+#[test]
+fn grouping_revision_one_keeps_generic_and_closure_membership() {
+    use std::borrow::Cow;
+
+    use crate::analysis::{Function, SizeSource, TextSection, group_functions};
+
+    let [first, _, _, closure, ..] = PAIRS else {
+        panic!("symbol fixtures are missing");
+    };
+    let names = [
+        first.0,
+        first.1,
+        "_RINvCsVq7X8N0gnP_1m3gfnmEB2_",
+        closure.0,
+        closure.1,
+    ];
+    let functions = names
+        .iter()
+        .enumerate()
+        .map(|(index, &name)| Function {
+            name: Cow::Borrowed(name),
+            address: index as u64 * 10,
+            size: 10,
+        })
+        .collect();
+    let analysis = group_functions(
+        TextSection {
+            name: ".text".into(),
+            bytes: 50,
+            size_source: SizeSource::SymbolSize,
+            functions,
+        },
+        100,
+    );
+    assert_eq!(analysis.grouping_rules, Some(1));
+    let groups: Vec<_> = analysis
+        .groups
+        .iter()
+        .map(|g| (g.key.as_str(), g.crate_name.as_str(), g.copies, g.bytes))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("m::gfn", "m", 3, 30),
+            ("m::gfn::{closure#0}", "m", 1, 10),
+            ("m::gfn::{closure}", "m", 1, 10),
+        ]
+    );
+}

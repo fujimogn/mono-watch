@@ -68,16 +68,18 @@ fn write_inputs(dir: &Path) {
     let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0", "release");
     let old = analyze_file(&dir.join("old.elf"), &ReadOptions::default()).unwrap();
     let new = analyze_file(&dir.join("app"), &ReadOptions::default()).unwrap();
-    let base = Record::new(conditions.clone(), BASE, old.clone()).with_current_grouping_rules();
+    let base = Record::new(conditions.clone(), BASE, old.clone());
     base.write_to(&dir.join("old.json")).unwrap();
     let other = Record::new(
         Conditions::new("app", "aarch64-unknown-linux-gnu", "rustc 1.88.0", "debug"),
         BASE,
         old,
     );
-    other.write_to(&dir.join("other.json")).unwrap();
+    let mut other: Value = serde_json::from_str(&other.to_json_string()).unwrap();
+    other["schema"] = 1.into();
+    other.as_object_mut().unwrap().remove("grouping_rules");
+    fs::write(dir.join("other.json"), other.to_string()).unwrap();
     Record::new(conditions.clone(), HEAD, new)
-        .with_current_grouping_rules()
         .write_to(&dir.join("new.json"))
         .unwrap();
 

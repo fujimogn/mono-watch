@@ -39,11 +39,16 @@ fn report(dir: &Path, args: &[&str]) -> Value {
 #[test]
 fn earlier_records_keep_the_text_total_without_claiming_group_changes() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("older-grouping");
-    record(&dir, "before", "old", 32)
-        .write_to(&dir.join("old.json"))
-        .unwrap();
+    let original = record(&dir, "before", "old", 32);
+    let mut legacy: Value = serde_json::from_str(&original.to_json_string()).unwrap();
+    legacy["schema"] = 1.into();
+    legacy.as_object_mut().unwrap().remove("grouping_rules");
+    fs::write(dir.join("old.json"), legacy.to_string()).unwrap();
+    let cache = mono_watch::Cache::new(dir.join("cache"));
+    let legacy_path = cache.path(&original.conditions, &original.commit);
+    fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+    fs::write(&legacy_path, legacy.to_string()).unwrap();
     record(&dir, "after", "new", 48)
-        .with_current_grouping_rules()
         .write_to(&dir.join("new.json"))
         .unwrap();
 
@@ -65,6 +70,51 @@ fn earlier_records_keep_the_text_total_without_claiming_group_changes() {
     assert_eq!(different["base"]["text_delta"], 0);
     assert!(different["changes"].is_null());
 
+    let track = || {
+        report(
+            &dir,
+            &[
+                "track",
+                "new",
+                "--name",
+                "app",
+                "--triple",
+                "target",
+                "--rustc",
+                "rustc",
+                "--build-conditions",
+                "",
+                "--commit",
+                "new",
+                "--base",
+                "old",
+                "--cache-dir",
+                "cache",
+                "--format",
+                "json",
+                "--no-record",
+            ],
+        )
+    };
+    let tracked = track();
+    assert_eq!(tracked["base"]["status"], "found");
+    assert_eq!(tracked["base"]["grouping"], "unknown");
+    assert_eq!(tracked["base"]["text_delta"], 16);
+    assert!(tracked["changes"].is_null());
+    assert_eq!(fs::read_to_string(legacy_path).unwrap(), legacy.to_string());
+
+    let mut upgraded = legacy;
+    upgraded["schema"] = 2.into();
+    upgraded["grouping_rules"] = 99.into();
+    cache
+        .store(&Record::from_json_str(&upgraded.to_string()).unwrap())
+        .unwrap();
+    let tracked = track();
+    assert_eq!(tracked["base"]["status"], "found");
+    assert_eq!(tracked["base"]["grouping"], "differ");
+    assert_eq!(tracked["base"]["text_delta"], 16);
+    assert!(tracked["changes"].is_null());
+
     let files = report(&dir, &["diff", "old", "new", "--format", "json"]);
     assert_eq!(files["base"]["source"], "executable");
     assert_eq!(files["base"]["grouping"], "same");
@@ -74,11 +124,25 @@ fn earlier_records_keep_the_text_total_without_claiming_group_changes() {
 fn attribution_is_taken_from_each_analysis_even_when_bytes_do_not_change() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("changed-attribution");
     for (commit, owner) in [("old", "before"), ("new", "after")] {
-        record(&dir, owner, commit, 32)
-            .with_current_grouping_rules()
+        let mut measured = record(&dir, owner, commit, 32);
+        let mut second = measured.analysis.groups[0].clone();
+        second.key.push_str("_another");
+        second.bytes = 0;
+        measured.analysis.groups.push(second);
+        measured
             .write_to(&dir.join(format!("{commit}.json")))
             .unwrap();
     }
+    let text = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+        .current_dir(&dir)
+        .args(["diff", "old.json", "new.json", "--top-increase", "1"])
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert_eq!(text.matches("crate changed:").count(), 1, "{text}");
+    assert!(text.contains("1 more crate changes omitted"), "{text}");
+
     let json = report(
         &dir,
         &[
@@ -98,4 +162,32 @@ fn attribution_is_taken_from_each_analysis_even_when_bytes_do_not_change() {
     assert_eq!(change["after_crate"], "after");
     assert_eq!(change["crate"], "after");
     assert_eq!(change["delta"], 0);
+}
+
+#[test]
+fn closure_note_explains_why_legacy_and_numbered_keys_can_differ() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mixed-closure-keys");
+    for (commit, symbol) in [
+        ("legacy", b"app::f::{closure}".as_slice()),
+        ("numbered", b"app::f::{closure#0}".as_slice()),
+    ] {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(commit),
+            fixture::elf(32, &[(symbol, 0, 12, true, true)]),
+        )
+        .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+        .current_dir(&dir)
+        .args(["diff", "legacy", "numbered", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        message.contains("legacy Rust symbols may omit ordinals"),
+        "{message}"
+    );
+    assert!(message.contains("comparable symbol names"), "{message}");
 }

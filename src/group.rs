@@ -4,6 +4,10 @@ use std::fmt::Write as _;
 
 mod v0;
 
+/// Increment when the same input symbols can produce different group keys
+/// or membership. Formatting and cache layout do not affect this revision.
+pub(crate) const GROUPING_RULES: u64 = 1;
+
 pub(crate) const STD_CRATE: &str = "std";
 
 /// Returns the grouping key of a raw (already de-prefixed) symbol name.

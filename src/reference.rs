@@ -262,6 +262,7 @@ pub(crate) fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
         .collect();
     groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
     Analysis {
+        grouping_rules: Some(crate::group::GROUPING_RULES),
         section: text.name,
         size_source: Some(text.size_source),
         text_bytes: text.bytes,

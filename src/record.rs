@@ -11,7 +11,6 @@ use crate::json::Out;
 
 const LEGACY_SCHEMA: u64 = 1;
 const SCHEMA: u64 = 2;
-const GROUPING_RULES: u64 = 1;
 
 /// What an executable was built under. The cache matches all four fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,8 +23,8 @@ pub struct Conditions {
     /// of one version are told apart.
     pub rustc: String,
     /// Free text that names everything else that changes code generation
-    /// (profile, features, rustflags, target CPU). Its hash is part of the
-    /// record path, so builds with different settings have separate cache entries.
+    /// (profile, features, rustflags, target CPU). The complete value helps
+    /// identify the record.
     pub build_conditions: String,
 }
 
@@ -61,7 +60,6 @@ pub struct Record {
     /// The commit (or any other label) the executable was built from.
     pub commit: String,
     pub analysis: Analysis,
-    grouping_rules: Option<u64>,
 }
 
 impl Record {
@@ -71,23 +69,13 @@ impl Record {
             conditions,
             commit: commit.into(),
             analysis,
-            grouping_rules: None,
         }
-    }
-
-    /// Marks an analysis produced by this version of mono-watch as using
-    /// its current grouping rules. Caller-created analyses start with
-    /// unknown rules.
-    #[must_use]
-    pub fn with_current_grouping_rules(mut self) -> Self {
-        self.grouping_rules = Some(GROUPING_RULES);
-        self
     }
 
     /// The stored grouping revision, if the producer recorded it.
     #[must_use]
     pub fn grouping_rules(&self) -> Option<u64> {
-        self.grouping_rules
+        self.analysis.grouping_rules
     }
 
     /// The record as a `serde_json::Value`, the form 0.1 wrote through.
@@ -138,7 +126,7 @@ impl Record {
             out.raw("}");
         }
         out.raw("]");
-        if let Some(rules) = self.grouping_rules {
+        if let Some(rules) = self.grouping_rules() {
             out.number("grouping_rules", rules);
         }
         out.text("head", &self.commit);
@@ -146,7 +134,7 @@ impl Record {
         out.text("rustc", &c.rustc);
         out.number(
             "schema",
-            if self.grouping_rules.is_some() {
+            if self.grouping_rules().is_some() {
                 SCHEMA
             } else {
                 LEGACY_SCHEMA
@@ -258,8 +246,8 @@ impl Record {
                 build_conditions: take_text(&mut value, "build_conditions", "record")?,
             },
             commit: take_text(&mut value, "head", "record")?,
-            grouping_rules,
             analysis: Analysis {
+                grouping_rules,
                 section: take_text(&mut value, "section", "record")?,
                 size_source: None,
                 text_bytes,
@@ -336,21 +324,19 @@ impl Cache {
     }
 
     fn store_json(&self, record: &Record, text: &str) -> Result<PathBuf, Error> {
-        let path = self.record_path(&record.conditions, &record.commit, record.grouping_rules);
+        let path = self.record_path(&record.conditions, &record.commit);
         write_atomic(&path, text)?;
         Ok(path)
     }
 
-    /// Reads the record of `commit` under `conditions`, preferring the current
-    /// grouping rules and falling back to an unversioned or legacy record.
+    /// Reads the record of `commit` under `conditions`, falling back to the
+    /// legacy layout when there is no matching record in the current layout.
     #[must_use]
     pub fn load(&self, conditions: &Conditions, commit: &str) -> Lookup {
-        for grouping_rules in [Some(GROUPING_RULES), None] {
-            let path = self.record_path(conditions, commit, grouping_rules);
-            match load_at(path, conditions, commit, grouping_rules) {
-                Lookup::Missing => {}
-                found => return found,
-            }
+        let path = self.record_path(conditions, commit);
+        match load_at(path, conditions, commit) {
+            Lookup::Missing => {}
+            found => return found,
         }
 
         // Avoid trying an overlong legacy path for identities which schema 1
@@ -362,16 +348,11 @@ impl Cache {
         {
             return Lookup::Missing;
         }
-        load_at(path, conditions, commit, None)
+        load_at(path, conditions, commit)
     }
 
-    fn record_path(
-        &self,
-        conditions: &Conditions,
-        commit: &str,
-        grouping_rules: Option<u64>,
-    ) -> PathBuf {
-        let mut hash = fnv1a(FNV_OFFSET_BASIS, &grouping_rules.unwrap_or(0).to_le_bytes());
+    fn record_path(&self, conditions: &Conditions, commit: &str) -> PathBuf {
+        let mut hash = FNV_OFFSET_BASIS;
         for field in [
             conditions.name.as_str(),
             conditions.triple.as_str(),
@@ -400,12 +381,7 @@ impl Cache {
     }
 }
 
-fn load_at(
-    path: PathBuf,
-    conditions: &Conditions,
-    commit: &str,
-    grouping_rules: Option<u64>,
-) -> Lookup {
+fn load_at(path: PathBuf, conditions: &Conditions, commit: &str) -> Lookup {
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Lookup::Missing,
@@ -417,11 +393,7 @@ fn load_at(
         }
     };
     match Record::from_json_str(&text) {
-        Ok(record)
-            if &record.conditions == conditions
-                && record.commit == commit
-                && record.grouping_rules == grouping_rules =>
-        {
+        Ok(record) if &record.conditions == conditions && record.commit == commit => {
             Lookup::Found(record)
         }
         Ok(_) => Lookup::Missing,
