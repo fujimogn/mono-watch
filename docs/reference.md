@@ -305,7 +305,10 @@ PDB is also exit status 1 (`cannot find the PDB ...`). When mono-watch
 cannot tell which objects are your crate's (an unusual linker), it reads
 every function the PDB names, and stops only if the PDB has no procedure
 records at all. Sizes on Windows are the PDB procedure lengths, cut at the
-next symbol.
+next symbol. At an address with aliases, procedures take precedence and
+otherwise equivalent entries use the smallest CodeView name. When
+comparing with a record from 0.2.0 or earlier, regenerate that baseline
+before interpreting changes to alias groups.
 
 CodeView names closures and some implementations with ordinals such as
 `closure$0` and `impl$3`. Inserting or reordering source items can renumber

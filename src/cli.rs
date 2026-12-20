@@ -46,6 +46,7 @@ usage: mono-watch diff <OLD> <NEW> [--pdb-old <PATH>] [--pdb-new <PATH>] [option
 
 Shows what changed from OLD to NEW. Each is an executable or a record JSON
 written by `track` (--record-out, or a file in the cache directory).
+Use - for one input to read its JSON record from stdin.
 
   <OLD> <NEW>               executables or record JSON files
       --pdb-old <PATH>      the PDB of OLD when it is a Windows executable

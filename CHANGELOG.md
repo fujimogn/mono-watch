@@ -7,31 +7,37 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
-## [0.2.1]
+## [0.2.1] - 2026-12-20
 
 ### Fixed
 
 - Preserve Rust v0 closure ordinals in group keys (#15). Distinct sites
   now count separately, and type instantiations of a single site still
-  group together. This can change group names and counts. The public API
-  and record and report schemas are unchanged. Regenerate old baselines
+  group together. This can change group names and counts. The record and
+  report schemas are unchanged. Regenerate old baselines
   before comparing closure groups, as described in the
   [reference](docs/reference.md#closure-groups-and-older-baselines).
 - Exit quietly with status 0 when the stdout reader closes the pipe
   (#14). Other stdout errors produce a diagnostic and status 1.
-
 - Load a saved baseline before replacing the record for the same commit,
   verify the cached record's identity, and reject duplicate group keys.
 - Keep dot-only cache components inside the chosen directory and create
   temporary output files exclusively.
 - Match Windows PDBs by GUID and link age, skip embedded network and
   device paths, and try the next automatic candidate after a failed read.
+  Aliases at the same address pick a deterministic name. Some Windows
+  group names and counts can change even when the executable is unchanged.
 - Preserve native paths on the command line, escape control characters in
   text report names, and count symbols that only resemble Mach-O labels.
 
 ### Changed
 
 - Read one `diff` record from stdin with `-`.
+- Empty `--name`, `--commit` and `--base` values are usage errors (status 2).
+  An empty `--triple` or `--rustc` now becomes an underscore directory in
+  the cache. If those options were empty in an older baseline, record it
+  again under 0.2.1 when `track` reports `base: missing`.
+- Add `Record::write_to_paths` to serialize one record for multiple destinations.
 - Update `object` to 0.41.1, with the same MSRV of Rust 1.89.
 
 ## [0.2.0] - 2026-12-19
