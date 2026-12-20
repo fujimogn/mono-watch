@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::analysis::{Analysis, Group};
 use crate::error::{Error, ErrorKind};
 use crate::json::Out;
-use crate::read::{Analysis, Group};
 
 const SCHEMA: u64 = 1;
 

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
+use crate::analysis::{Analysis, Function, Group, SizeSource, TextSection};
 use crate::group::crate_of;
-use crate::read::{Analysis, Function, Group, SizeSource, TextSection};
 use crate::record::Record;
 
 pub(crate) fn group_key(raw: &str) -> String {

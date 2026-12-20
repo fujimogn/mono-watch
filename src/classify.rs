@@ -1,7 +1,7 @@
 //! Classifies symbol bytes by where their crate code comes from.
 
+use crate::analysis::Analysis;
 use crate::group::STD_CRATE;
-use crate::read::Analysis;
 
 /// The classes of crate a report lists: own, `std` and other. All three by
 /// default.

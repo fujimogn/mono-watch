@@ -1,78 +1,12 @@
 //! Reads the text section and the function symbols of an executable.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
+use crate::analysis::{Analysis, Function, SizeSource, TextSection, group_functions};
 use crate::error::{Error, ErrorKind};
-use crate::group::{Keys, crate_of};
-
-/// What one executable contains, grouped by function.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct Analysis {
-    /// `__text` on Mach-O, `.text` on ELF and PE.
-    pub section: String,
-    /// How the function sizes were measured; `None` for an analysis read
-    /// back from a record, which does not keep it.
-    pub size_source: Option<SizeSource>,
-    pub text_bytes: u64,
-    pub file_bytes: u64,
-    /// Sum of the sizes of the counted functions; never above `text_bytes`.
-    pub counted_bytes: u64,
-    /// Sorted by bytes (descending), then key.
-    pub groups: Vec<Group>,
-}
-
-impl Analysis {
-    /// Bytes of the text section that no counted function owns: padding,
-    /// labels that are not functions, and anything else.
-    #[must_use]
-    pub fn unattributed_bytes(&self) -> u64 {
-        self.text_bytes.saturating_sub(self.counted_bytes)
-    }
-}
-
-/// All copies of one function after type arguments are removed.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct Group {
-    /// The function name without type arguments and without the hash.
-    pub key: String,
-    /// The crate the function belongs to; `core`, `alloc` and `std` are all
-    /// `std`.
-    pub crate_name: String,
-    pub copies: u64,
-    pub bytes: u64,
-}
-
-/// Where the size of each function comes from. Every size is cut at the
-/// next symbol and the section end.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum SizeSource {
-    /// The ELF symbol size (`st_size`).
-    SymbolSize,
-    /// The distance to the next symbol (Mach-O has no sizes; approximate).
-    NextSymbol,
-    /// The procedure length in the PDB of a Windows executable.
-    PdbLength,
-}
-
-impl SizeSource {
-    /// A stable lowercase name: `symbol-size`, `next-symbol` or
-    /// `pdb-length`.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SymbolSize => "symbol-size",
-            Self::NextSymbol => "next-symbol",
-            Self::PdbLength => "pdb-length",
-        }
-    }
-}
 
 /// How [`analyze_file`] finds what it reads besides the executable.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -83,28 +17,6 @@ pub struct ReadOptions {
     pub pdb: Option<PathBuf>,
 }
 
-/// The text section of one file and the functions counted in it. Names
-/// are borrowed from the file data where they can be.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TextSection<'a> {
-    /// `__text` on Mach-O, `.text` on ELF and PE.
-    pub name: String,
-    pub bytes: u64,
-    pub size_source: SizeSource,
-    /// Sorted by address.
-    pub functions: Vec<Function<'a>>,
-}
-
-/// One function symbol with the size this tool assigns to it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Function<'a> {
-    /// Borrowed from the file, or owned when it had to be changed (bytes
-    /// that are not UTF-8) or came from a PDB.
-    pub name: Cow<'a, str>,
-    pub address: u64,
-    pub size: u64,
-}
-
 /// Reads an ELF or Mach-O executable or object file and groups its
 /// functions.
 ///
@@ -112,7 +24,7 @@ pub(crate) struct Function<'a> {
 /// When the file cannot be parsed, is not ELF or Mach-O, has no text
 /// section, or has no function symbols (for example after `strip`).
 pub fn analyze(data: &[u8]) -> Result<Analysis, Error> {
-    Ok(group(text_section(data)?, data.len() as u64))
+    Ok(group_functions(text_section(data)?, data.len() as u64))
 }
 
 /// Reads a Windows (MSVC) executable, whose function symbols are in the PDB
@@ -132,7 +44,7 @@ fn analyze_pe_source(image: &[u8], pdb: pe::PdbSource<'_>) -> Result<Analysis, E
             "the PDB is not the one this executable was linked with",
         )
     })?;
-    Ok(group(section, image.len() as u64))
+    Ok(group_functions(section, image.len() as u64))
 }
 
 /// Reads the executable at `binary` and groups its functions. ELF and Mach-O
@@ -194,7 +106,7 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
             }
         };
         let error = match pe::text_section(&data, pe::PdbSource::owned(pdb)) {
-            Ok(Some(section)) => return Ok(group(section, data.len() as u64)),
+            Ok(Some(section)) => return Ok(group_functions(section, data.len() as u64)),
             Ok(None) => Error::new(
                 ErrorKind::Pdb,
                 "the PDB is not the one this executable was linked with",
@@ -234,48 +146,6 @@ fn pdb_candidates(named: &str, binary: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 pub(crate) fn pe_pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
     pe::pdb_path(data)
-}
-
-fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
-    let TextSection {
-        name: section,
-        bytes: text_bytes,
-        size_source,
-        functions,
-    } = text;
-    // The order comes from the sort below (size, then key), so a hash map
-    // is enough here; a key is allocated only the first time it is seen.
-    let mut groups: HashMap<String, (u64, u64)> = HashMap::with_capacity(functions.len());
-    let mut counted_bytes = 0;
-    let mut keys = Keys::default();
-    for function in &functions {
-        let key = keys.key(&function.name);
-        let entry = match groups.get_mut(key) {
-            Some(entry) => entry,
-            None => groups.entry(key.to_owned()).or_default(),
-        };
-        entry.0 += 1;
-        entry.1 += function.size;
-        counted_bytes += function.size;
-    }
-    let mut groups: Vec<Group> = groups
-        .into_iter()
-        .map(|(key, (copies, bytes))| Group {
-            crate_name: crate_of(&key),
-            key,
-            copies,
-            bytes,
-        })
-        .collect();
-    groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
-    Analysis {
-        section,
-        size_source: Some(size_source),
-        text_bytes,
-        file_bytes,
-        counted_bytes: counted_bytes.min(text_bytes),
-        groups,
-    }
 }
 
 /// A name and a possible function boundary in a text section.

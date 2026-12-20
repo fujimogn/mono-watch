@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::read::Analysis;
+use crate::analysis::Analysis;
 
 /// How one group changed. A group missing on one side has zero copies there.
 #[derive(Clone, Debug, Eq, PartialEq)]

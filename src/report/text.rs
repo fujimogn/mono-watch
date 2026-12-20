@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use super::{Agreement, Base, Condition, RenderOptions, Scope, agreement, breakdown, class};
+use crate::analysis::Analysis;
 use crate::compare::Comparison;
-use crate::read::Analysis;
 use crate::record::{Conditions, Record};
 
 /// The text, or `(empty)`.

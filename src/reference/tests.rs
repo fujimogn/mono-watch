@@ -2,7 +2,7 @@
 //! and every function of a real executable (this test binary).
 
 use super::{group, group_key, json, normalize, text_section};
-use crate::read::{Analysis, Group};
+use crate::analysis::{Analysis, Group};
 use crate::record::Record;
 
 use crate::test_support::rng::Rng as Random;

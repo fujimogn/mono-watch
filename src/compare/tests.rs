@@ -1,5 +1,5 @@
 use super::compare;
-use crate::read::{Analysis, Group};
+use crate::analysis::{Analysis, Group};
 
 fn analysis(text: u64, groups: &[(&str, u64, u64)]) -> Analysis {
     let groups: Vec<Group> = groups

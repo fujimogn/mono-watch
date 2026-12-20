@@ -1,6 +1,6 @@
 pub(crate) mod rng;
 
-use crate::read::{Analysis, Group};
+use crate::analysis::{Analysis, Group};
 use crate::record::{Conditions, Record};
 
 pub(crate) fn record(conditions: &str, text: u64, groups: &[(&str, u64, u64)]) -> Record {

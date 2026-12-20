@@ -19,6 +19,7 @@
 //! # Ok::<(), mono_watch::Error>(())
 //! ```
 
+mod analysis;
 mod classify;
 mod compare;
 mod error;
@@ -32,8 +33,9 @@ mod report;
 #[cfg(test)]
 mod test_support;
 
+pub use analysis::{Analysis, Group, SizeSource};
 pub use compare::{Change, ChangeStatus, Comparison, compare};
 pub use error::{Error, ErrorKind};
-pub use read::{Analysis, Group, ReadOptions, SizeSource, analyze, analyze_file, analyze_pe};
+pub use read::{ReadOptions, analyze, analyze_file, analyze_pe};
 pub use record::{Cache, Conditions, Lookup, Record};
 pub use report::{Base, Breakdown, RenderOptions, Scope, breakdown, render_json, render_text};
