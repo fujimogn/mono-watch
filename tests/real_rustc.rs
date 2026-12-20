@@ -147,10 +147,17 @@ fn records_are_compared_only_under_the_same_build_conditions() {
     );
     assert!(ok);
     assert!(stdout.contains("  base: missing (aaaaaaaaa)\n"), "{stdout}");
-    let base_record = mono_watch::Cache::new(&cache).path(
-        &mono_watch::Conditions::new("app", "t", "r", "rustflags="),
+    let base_analysis =
+        mono_watch::analyze_file(&base, &mono_watch::ReadOptions::default()).expect("analyze base");
+    let base_record = mono_watch::Record::new(
+        mono_watch::Conditions::new("app", "t", "r", "rustflags="),
         "aaaaaaaaaaaa",
-    );
+        base_analysis,
+    )
+    .with_current_grouping_rules();
+    let base_record = mono_watch::Cache::new(&cache)
+        .store(&base_record)
+        .expect("locate base record");
     std::fs::write(&base_record, "{").expect("break the base record");
     let (ok, stdout, _) = common(&head, "dddddddddddd", "rustflags=", Some("aaaaaaaaaaaa"));
     assert!(ok);

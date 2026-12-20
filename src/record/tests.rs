@@ -113,7 +113,7 @@ fn the_cache_stores_and_loads_and_tells_missing_from_unreadable() {
     let cache = Cache::new(&dir);
     let original = record("c", 1_000, &[("a::f", 2, 600)]);
     let path = cache.store(&original).expect("store");
-    assert_eq!(path, cache.path(&original.conditions, &original.commit));
+    assert_ne!(path, cache.path(&original.conditions, &original.commit));
     match cache.load(&original.conditions, &original.commit) {
         Lookup::Found(back) => assert_eq!(back, original),
         other => panic!("{other:?}"),
@@ -145,7 +145,7 @@ fn the_cache_stores_and_loads_and_tells_missing_from_unreadable() {
 }
 
 #[test]
-fn a_record_that_is_not_json_or_not_schema_1_is_a_record_error() {
+fn invalid_and_unsupported_records_are_record_errors() {
     for text in ["", "{", "[]", r#"{"schema":2}"#] {
         let error = Record::from_json_str(text).expect_err(text);
         assert!(
@@ -154,7 +154,10 @@ fn a_record_that_is_not_json_or_not_schema_1_is_a_record_error() {
         );
     }
     let error = Record::from_json_str(r#"{"schema":2}"#).expect_err("schema 2");
-    assert_eq!(error.to_string(), "record schema is not 1");
+    assert_eq!(
+        error.to_string(),
+        "schema 2 record has no valid grouping_rules"
+    );
 }
 
 #[test]
@@ -181,15 +184,27 @@ fn a_cache_path_collision_does_not_select_another_record() {
     let mut stored = record("release", 10, &[("a::f", 1, 10)]);
     stored.conditions.name = "my app".into();
     stored.commit = "feature/a".into();
-    let path = cache.store(&stored).expect("store");
+    let path = cache.path(&stored.conditions, &stored.commit);
+    stored.write_to(&path).expect("legacy record");
     let mut other = stored.conditions.clone();
     other.name = "my_app".into();
+    assert!(matches!(
+        cache.load(&stored.conditions, &stored.commit),
+        Lookup::Found(ref legacy) if legacy == &stored && legacy.grouping_rules().is_none()
+    ));
+    let upgraded = stored.clone().with_current_grouping_rules();
+    assert_ne!(cache.store(&upgraded).unwrap(), path);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        stored.to_json_string()
+    );
+    assert!(matches!(
+        cache.load(&stored.conditions, &stored.commit),
+        Lookup::Found(ref current) if current == &upgraded
+    ));
     for (conditions, commit) in [(&other, "feature/a"), (&stored.conditions, "feature_a")] {
         assert_eq!(cache.path(conditions, commit), path);
-        let Lookup::Unreadable { error, .. } = cache.load(conditions, commit) else {
-            panic!("incorrect record was accepted");
-        };
-        assert!(error.report().contains("record identity"), "{error}");
+        assert!(matches!(cache.load(conditions, commit), Lookup::Missing));
     }
 }
 
@@ -217,4 +232,68 @@ fn writing_skips_a_partial_path_that_another_writer_already_owns() {
     assert_eq!(std::fs::read(collision).unwrap(), b"another writer");
     drop(file);
     std::fs::remove_file(fresh).unwrap();
+}
+
+#[test]
+fn storing_colliding_names_and_commit_labels_keeps_both_records() {
+    let dir = std::env::temp_dir().join(format!(
+        "mono-watch-distinct-identities-{}",
+        std::process::id()
+    ));
+    let cache = Cache::new(&dir);
+    let mut app = record("release", 10, &[("app::a", 1, 10)]);
+    app.conditions.name = "my app".into();
+    app.commit = "branch/a".into();
+    let mut other = app.clone();
+    other.conditions.name = "my_app".into();
+    other.commit = "branch_a".into();
+
+    let one = cache.store(&app).unwrap();
+    let two = cache.store(&other).unwrap();
+    assert_ne!(one, two);
+    let mut case_only = other.clone();
+    case_only.conditions.name.make_ascii_uppercase();
+    assert_ne!(cache.store(&case_only).unwrap(), two);
+    let mut long = case_only.clone();
+    long.conditions.name = "名".repeat(256);
+    long.conditions.build_conditions = "flags ".repeat(256);
+    let long_path = cache.store(&long).unwrap();
+    assert!(long_path.file_name().unwrap().len() < 100);
+    for original in [&app, &other, &case_only, &long] {
+        assert!(matches!(
+            cache.load(&original.conditions, &original.commit),
+            Lookup::Found(back) if &back == original
+        ));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_record_at_the_requested_path_with_a_different_identity_is_missing() {
+    let dir = std::env::temp_dir().join(format!(
+        "mono-watch-forced-cache-collision-{}",
+        std::process::id()
+    ));
+    let cache = Cache::new(&dir);
+    let original = record("release", 10, &[("app::a", 1, 10)]).with_current_grouping_rules();
+    let path = cache.store(&original).unwrap();
+    let mut colliding = original.clone();
+    colliding.conditions.name.push_str("-other");
+    colliding.write_to(&path).unwrap();
+
+    assert!(matches!(
+        cache.load(&original.conditions, &original.commit),
+        Lookup::Missing
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        colliding.to_json_string()
+    );
+
+    assert_eq!(cache.store(&original).unwrap(), path);
+    assert!(matches!(
+        cache.load(&original.conditions, &original.commit),
+        Lookup::Found(back) if back == original
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
 }

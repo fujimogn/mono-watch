@@ -38,7 +38,7 @@ pub enum ErrorKind {
     Pdb,
     /// A file or directory could not be read or written.
     Io,
-    /// A record JSON is not a valid schema 1 record.
+    /// A record JSON is not a supported record.
     Record,
     /// A filter is not a valid regular expression.
     InvalidFilter,

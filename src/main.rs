@@ -203,7 +203,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     );
     let analysis = analyze_file(&track.file, &read_options(track.pdb.as_deref()))
         .map_err(|e| (track.name.clone(), e.report()))?;
-    let head = Record::new(conditions, &track.commit, analysis);
+    let head = Record::new(conditions, &track.commit, analysis).with_current_grouping_rules();
     let cache = Cache::new(&track.cache_dir);
     let loaded = track
         .base
@@ -246,9 +246,8 @@ fn save_track_records(track: &Track, head: &Record, cache: &Cache) -> Vec<String
     let mut notes = Vec::new();
     let (saved, written) = match (track.record, track.record_out.as_deref()) {
         (true, Some(path)) => {
-            let cached = cache.path(&head.conditions, &head.commit);
-            let [saved, written] = head.write_to_paths([&cached, path]);
-            (saved, written)
+            let (saved, written) = cache.store_with_copy(head, path);
+            (saved.map(|_| ()), written)
         }
         (true, None) => (cache.store(head).map(|_| ()), Ok(())),
         (false, Some(path)) => (Ok(()), head.write_to(path)),

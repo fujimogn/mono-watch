@@ -9,7 +9,9 @@ use crate::analysis::{Analysis, Group};
 use crate::error::{Error, ErrorKind};
 use crate::json::Out;
 
-const SCHEMA: u64 = 1;
+const LEGACY_SCHEMA: u64 = 1;
+const SCHEMA: u64 = 2;
+const GROUPING_RULES: u64 = 1;
 
 /// What an executable was built under. The cache matches all four fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,6 +61,7 @@ pub struct Record {
     /// The commit (or any other label) the executable was built from.
     pub commit: String,
     pub analysis: Analysis,
+    grouping_rules: Option<u64>,
 }
 
 impl Record {
@@ -68,7 +71,23 @@ impl Record {
             conditions,
             commit: commit.into(),
             analysis,
+            grouping_rules: None,
         }
+    }
+
+    /// Marks an analysis produced by this version of mono-watch as using
+    /// its current grouping rules. Caller-created analyses start with
+    /// unknown rules.
+    #[must_use]
+    pub fn with_current_grouping_rules(mut self) -> Self {
+        self.grouping_rules = Some(GROUPING_RULES);
+        self
+    }
+
+    /// The stored grouping revision, if the producer recorded it.
+    #[must_use]
+    pub fn grouping_rules(&self) -> Option<u64> {
+        self.grouping_rules
     }
 
     /// The record as a `serde_json::Value`, the form 0.1 wrote through.
@@ -77,7 +96,7 @@ impl Record {
         let a = &self.analysis;
         let c = &self.conditions;
         serde_json::json!({
-            "schema": SCHEMA,
+            "schema": LEGACY_SCHEMA,
             "name": c.name,
             "triple": c.triple,
             "rustc": c.rustc,
@@ -94,8 +113,8 @@ impl Record {
         })
     }
 
-    /// The record JSON (schema 1): one object, keys sorted, no whitespace.
-    /// 0.1 wrote and reads the same text.
+    /// The record JSON. Records with known grouping rules use schema 2.
+    /// Unversioned records retain the schema 1 representation.
     ///
     /// Written directly, without building a `Value` per group; strings go
     /// through `serde_json`'s own escaping.
@@ -119,10 +138,20 @@ impl Record {
             out.raw("}");
         }
         out.raw("]");
+        if let Some(rules) = self.grouping_rules {
+            out.number("grouping_rules", rules);
+        }
         out.text("head", &self.commit);
         out.text("name", &c.name);
         out.text("rustc", &c.rustc);
-        out.number("schema", SCHEMA);
+        out.number(
+            "schema",
+            if self.grouping_rules.is_some() {
+                SCHEMA
+            } else {
+                LEGACY_SCHEMA
+            },
+        );
         out.text("section", &a.section);
         out.number("text_bytes", a.text_bytes);
         out.text("triple", &c.triple);
@@ -150,11 +179,10 @@ impl Record {
         paths.map(|path| write_atomic(path, &text))
     }
 
-    /// Reads a record JSON (schema 1), as [`Record::to_json_string`] writes
-    /// it and 0.1 wrote it.
+    /// Reads a schema 1 or schema 2 record.
     ///
     /// # Errors
-    /// An [`ErrorKind::Record`] error when the text is not JSON or not a valid schema 1
+    /// An [`ErrorKind::Record`] error when the text is not JSON or not a valid
     /// record.
     pub fn from_json_str(text: &str) -> Result<Self, Error> {
         let value: Value = serde_json::from_str(text).map_err(|error| {
@@ -164,9 +192,16 @@ impl Record {
     }
 
     fn from_json(mut value: Value) -> Result<Self, String> {
-        if value["schema"].as_u64() != Some(SCHEMA) {
-            return Err(format!("record schema is not {SCHEMA}"));
-        }
+        let grouping_rules = match value["schema"].as_u64() {
+            Some(LEGACY_SCHEMA) => None,
+            Some(SCHEMA) => Some(
+                value["grouping_rules"]
+                    .as_u64()
+                    .filter(|rules| *rules != 0)
+                    .ok_or("schema 2 record has no valid grouping_rules")?,
+            ),
+            _ => return Err(format!("record schema is not {LEGACY_SCHEMA} or {SCHEMA}")),
+        };
         let take_text =
             |value: &mut Value, key: &str, kind: &str| match value.get_mut(key).map(Value::take) {
                 Some(Value::String(text)) => Ok(text),
@@ -223,6 +258,7 @@ impl Record {
                 build_conditions: take_text(&mut value, "build_conditions", "record")?,
             },
             commit: take_text(&mut value, "head", "record")?,
+            grouping_rules,
             analysis: Analysis {
                 section: take_text(&mut value, "section", "record")?,
                 size_source: None,
@@ -265,6 +301,8 @@ impl Cache {
         Self { dir: dir.into() }
     }
 
+    /// Returns the legacy layout. Use the path returned by [`Cache::store`]
+    /// for new records. In the legacy layout,
     /// `<dir>/<triple>/<rustc>/<build key>/<name>/<commit>.json`, each part
     /// with every character other than ASCII letters, digits, `.`, `-` and
     /// `_` written as `_`. Empty, `.` and `..` components become `_`.
@@ -278,44 +316,119 @@ impl Cache {
             .join(format!("{}.json", component(commit)))
     }
 
-    /// Writes the record to its path (see [`Cache::path`]) atomically and
-    /// returns the path.
+    /// Writes the record atomically and returns its current storage path.
     ///
     /// # Errors
-    /// An [`ErrorKind::Io`] error when the directory or the file cannot be
-    /// written.
+    /// Returns an error when the record cannot be written.
     pub fn store(&self, record: &Record) -> Result<PathBuf, Error> {
-        let path = self.path(&record.conditions, &record.commit);
-        record.write_to(&path)?;
+        self.store_json(record, &record.to_json_string())
+    }
+
+    /// Saves the record to the cache and to an explicit path, serializing once.
+    /// Both writes are attempted independently.
+    pub fn store_with_copy(
+        &self,
+        record: &Record,
+        path: &Path,
+    ) -> (Result<PathBuf, Error>, Result<(), Error>) {
+        let text = record.to_json_string();
+        (self.store_json(record, &text), write_atomic(path, &text))
+    }
+
+    fn store_json(&self, record: &Record, text: &str) -> Result<PathBuf, Error> {
+        let path = self.record_path(&record.conditions, &record.commit, record.grouping_rules);
+        write_atomic(&path, text)?;
         Ok(path)
     }
 
-    /// Reads the record of `commit` under `conditions`.
+    /// Reads the record of `commit` under `conditions`, preferring the current
+    /// grouping rules and falling back to an unversioned or legacy record.
     #[must_use]
     pub fn load(&self, conditions: &Conditions, commit: &str) -> Lookup {
+        for grouping_rules in [Some(GROUPING_RULES), None] {
+            let path = self.record_path(conditions, commit, grouping_rules);
+            match load_at(path, conditions, commit, grouping_rules) {
+                Lookup::Missing => {}
+                found => return found,
+            }
+        }
+
+        // Avoid trying an overlong legacy path for identities which schema 1
+        // could not have stored even on file systems with extended paths.
         let path = self.path(conditions, commit);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match Record::from_json_str(&text).and_then(|record| {
-                if &record.conditions != conditions || record.commit != commit {
-                    return Err(Error::new(
-                        ErrorKind::Record,
-                        "record identity does not match the requested conditions and commit",
-                    ));
+        if path
+            .strip_prefix(&self.dir)
+            .is_ok_and(|suffix| suffix.iter().any(|part| part.len() > 255))
+        {
+            return Lookup::Missing;
+        }
+        load_at(path, conditions, commit, None)
+    }
+
+    fn record_path(
+        &self,
+        conditions: &Conditions,
+        commit: &str,
+        grouping_rules: Option<u64>,
+    ) -> PathBuf {
+        let mut hash = fnv1a(FNV_OFFSET_BASIS, &grouping_rules.unwrap_or(0).to_le_bytes());
+        for field in [
+            conditions.name.as_str(),
+            conditions.triple.as_str(),
+            conditions.rustc.as_str(),
+            conditions.build_conditions.as_str(),
+            commit,
+        ] {
+            hash = fnv1a(hash, &(field.len() as u64).to_le_bytes());
+            hash = fnv1a(hash, field.as_bytes());
+        }
+        let name: String = conditions
+            .name
+            .bytes()
+            .take(16)
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() {
+                    char::from(byte.to_ascii_lowercase())
+                } else {
+                    '-'
                 }
-                Ok(record)
-            }) {
-                Ok(record) => Lookup::Found(record),
-                Err(error) => Lookup::Unreadable {
-                    error: error.with_path(&path),
-                    path,
-                },
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Lookup::Missing,
-            Err(error) => Lookup::Unreadable {
+            })
+            .collect();
+        self.dir
+            .join("@records-v2")
+            .join(format!("{name}-{hash:016x}.json"))
+    }
+}
+
+fn load_at(
+    path: PathBuf,
+    conditions: &Conditions,
+    commit: &str,
+    grouping_rules: Option<u64>,
+) -> Lookup {
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Lookup::Missing,
+        Err(error) => {
+            return Lookup::Unreadable {
                 error: Error::io("read", &path, error),
                 path,
-            },
+            };
         }
+    };
+    match Record::from_json_str(&text) {
+        Ok(record)
+            if &record.conditions == conditions
+                && record.commit == commit
+                && record.grouping_rules == grouping_rules =>
+        {
+            Lookup::Found(record)
+        }
+        Ok(_) => Lookup::Missing,
+        Err(error) => Lookup::Unreadable {
+            error: error.with_path(&path),
+            path,
+        },
     }
 }
 
@@ -359,15 +472,21 @@ fn create_partial(
     }
 }
 
-/// FNV-1a 64 of the build conditions as 16 hex digits. Stable across Rust
-/// versions, unlike `DefaultHasher`.
-fn build_key(conditions: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in conditions.bytes() {
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// FNV-1a is used to locate a candidate. The record still has to match the
+/// complete requested identity.
+fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
         hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        hash = hash.wrapping_mul(FNV_PRIME);
     }
-    format!("{hash:016x}")
+    hash
+}
+
+fn build_key(conditions: &str) -> String {
+    format!("{:016x}", fnv1a(FNV_OFFSET_BASIS, conditions.as_bytes()))
 }
 
 fn component(text: &str) -> String {
