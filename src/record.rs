@@ -337,15 +337,32 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     // Each writer has its own partial file, so two runs recording the same
     // commit at once (two worktrees, say) do not truncate each other.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = path.with_extension(format!("json.{}.{unique}.partial", std::process::id()));
-    let result = std::fs::write(&partial, text)
+    let (partial, mut file) = create_partial(path, &NEXT)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    let result = written
         .map_err(|e| Error::io("write", &partial, e))
         .and_then(|()| std::fs::rename(&partial, path).map_err(|e| Error::io("write", path, e)));
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
     result
+}
+
+fn create_partial(
+    path: &Path,
+    next: &std::sync::atomic::AtomicU64,
+) -> Result<(PathBuf, std::fs::File), Error> {
+    loop {
+        let sequence = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial =
+            path.with_extension(format!("json.{}.{sequence}.partial", std::process::id()));
+        match std::fs::File::create_new(&partial) {
+            Ok(file) => return Ok((partial, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(Error::io("create", &partial, error)),
+        }
+    }
 }
 
 /// FNV-1a 64 of the build conditions as 16 hex digits. Stable across Rust

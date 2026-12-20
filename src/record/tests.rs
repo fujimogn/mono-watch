@@ -223,3 +223,22 @@ fn records_reject_duplicate_group_keys_even_when_the_bytes_add_up() {
     let error = Record::from_json_str(&duplicate.to_json_string()).expect_err("duplicate key");
     assert!(error.to_string().contains("duplicate group key"), "{error}");
 }
+
+#[test]
+fn writing_skips_a_partial_path_that_another_writer_already_owns() {
+    use std::io::Write as _;
+    let dir = std::env::temp_dir().join(format!("mono-watch-partial-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("record.json");
+    let pid = std::process::id();
+    let collision = dir.join(format!("record.json.{pid}.0.partial"));
+    std::fs::write(&collision, b"another writer").unwrap();
+
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let (fresh, mut file) = super::create_partial(&path, &next).unwrap();
+    file.write_all(b"our record").unwrap();
+    assert_eq!(fresh, dir.join(format!("record.json.{pid}.1.partial")));
+    assert_eq!(std::fs::read(collision).unwrap(), b"another writer");
+    drop(file);
+    std::fs::remove_file(fresh).unwrap();
+}
