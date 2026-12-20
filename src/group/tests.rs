@@ -266,3 +266,26 @@ fn long_brace_runs_match_the_reference() {
         }
     }
 }
+
+#[test]
+fn nested_discarded_brackets_match_the_reference() {
+    for depth in [1, 2, 31, 512] {
+        let open = "<".repeat(depth);
+        let close = ">".repeat(depth);
+        let empty = "<>".repeat(depth);
+        for name in [
+            format!("{open}:{close}{empty}"),
+            format!("{open}é{close}::<u8><u16>::f"),
+            format!("<{open}a::T{close} as b::Trait>::f::<u8><u16>"),
+            format!("<{open}a{close} as b::<C>>::{empty}m"),
+            format!("<a as {open}b::C{close}>::f::<fn() -> u8>"),
+            format!("{open}{empty}"),
+        ] {
+            assert_eq!(
+                normalize(&name),
+                crate::reference::normalize(&name),
+                "{name:?}"
+            );
+        }
+    }
+}

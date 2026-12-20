@@ -26,6 +26,7 @@ pub(crate) struct Keys {
     braces: String,
     key: String,
     frames: Vec<Frame>,
+    omitted_runs: Vec<usize>,
     seen: Vec<v0::Seen>,
 }
 
@@ -37,6 +38,7 @@ impl Keys {
             braces,
             key,
             frames,
+            omitted_runs,
             seen,
         } = self;
         // A v0 symbol is written without the type argument lists that are
@@ -58,7 +60,7 @@ impl Keys {
             }
         };
         normalize_braces(name, braces);
-        strip_type_arguments(braces, key, frames);
+        strip_type_arguments(braces, key, frames, omitted_runs);
         key
     }
 }
@@ -135,7 +137,7 @@ fn first_path(mut text: &str) -> &str {
 pub(crate) fn normalize(name: &str) -> String {
     let (mut braces, mut key) = (String::new(), String::new());
     normalize_braces(name, &mut braces);
-    strip_type_arguments(&braces, &mut key, &mut Vec::new());
+    strip_type_arguments(&braces, &mut key, &mut Vec::new(), &mut Vec::new());
     key
 }
 
@@ -196,41 +198,50 @@ struct Frame {
 /// Writes the name without its type argument lists. Unqualified opening
 /// brackets are marked in place and removed together, so closing deeply
 /// nested frames never moves their text repeatedly.
-fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
+fn strip_type_arguments(
+    name: &str,
+    out: &mut String,
+    frames: &mut Vec<Frame>,
+    omitted_runs: &mut Vec<usize>,
+) {
     out.clear();
     frames.clear();
     if !name.contains('<') {
         out.push_str(name);
         return;
     }
-    const OMIT: u8 = 0xff; // Cannot appear in UTF-8.
     let mut output = std::mem::take(out).into_bytes();
     let source = name.as_bytes();
-    let ends_with = |text: &[u8], suffix: &[u8]| {
-        text.iter()
-            .rev()
-            .copied()
-            .filter(|&byte| byte != OMIT)
-            .zip(suffix.iter().rev())
-            .take_while(|(byte, expected)| byte == *expected)
-            .count()
-            == suffix.len()
-    };
     let mut skipped = false;
     let mut at = 0;
     while at < source.len() {
         let text_start = frames.last().map_or(0, |frame| frame.open + 1);
         match source[at] {
             b'<' => {
-                let text = &output[text_start..];
-                let turbofish = ends_with(text, b"::");
-                let last = text.iter().rposition(|&byte| byte != OMIT).and_then(|i| {
+                let (last, colon_pair) = {
+                    let mut suffix = visible_back(&output, omitted_runs, text_start);
+                    let last = suffix.next();
+                    let colon_pair = match last {
+                        Some((_, b':')) => suffix
+                            .next()
+                            .and_then(|(at, byte)| (byte == b':').then_some(at)),
+                        _ => None,
+                    };
+                    (last, colon_pair)
+                };
+                let last_char = last.and_then(|(end, _)| {
                     // An erased ASCII bracket never splits a UTF-8 code point.
-                    let start = text[..=i].iter().rposition(|&byte| byte & 0xc0 != 0x80)?;
-                    std::str::from_utf8(&text[start..=i]).ok()?.chars().next()
+                    let start = output[text_start..=end]
+                        .iter()
+                        .rposition(|&byte| byte & 0xc0 != 0x80)?
+                        + text_start;
+                    std::str::from_utf8(&output[start..=end])
+                        .ok()?
+                        .chars()
+                        .next()
                 });
-                if turbofish
-                    || last.is_some_and(|ch| {
+                if colon_pair.is_some()
+                    || last_char.is_some_and(|ch| {
                         ch.is_alphanumeric() || matches!(ch, '_' | '>' | ']' | '}')
                     })
                 {
@@ -238,16 +249,8 @@ fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
                         output.extend_from_slice(&source[at..]);
                         break;
                     };
-                    if turbofish {
-                        let colon = text
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .filter(|&(_, &byte)| byte != OMIT)
-                            .nth(1)
-                            .expect("two trailing colons")
-                            .0;
-                        output.truncate(text_start + colon);
+                    if let Some(colon) = colon_pair {
+                        output.truncate(colon);
                     }
                     at = end + 1;
                     continue;
@@ -268,7 +271,10 @@ fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
                     } else if output.len() == frame.open + 1 {
                         output.pop();
                     } else {
-                        output[frame.open] = OMIT;
+                        if omitted_runs.len() < name.len() {
+                            omitted_runs.resize(name.len(), 0);
+                        }
+                        omit_bracket(&mut output, omitted_runs, frame.open);
                         skipped = true;
                     }
                 } else {
@@ -289,7 +295,11 @@ fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
                     frame.qualified = text.windows(marker.len()).any(|window| window == marker)
                         || (1..marker.len()).any(|prefix| {
                             text.starts_with(&marker[prefix..])
-                                && ends_with(&output[text_start..], &marker[..prefix])
+                                && visible_back(&output, omitted_runs, text_start)
+                                    .zip(marker[..prefix].iter().rev())
+                                    .take_while(|((_, byte), expected)| byte == *expected)
+                                    .count()
+                                    == prefix
                         });
                 }
                 output.extend_from_slice(text);
@@ -301,6 +311,46 @@ fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
         output.retain(|&byte| byte != OMIT);
     }
     *out = String::from_utf8(output).expect("copies only whole UTF-8 characters");
+}
+
+const OMIT: u8 = 0xff; // Cannot appear in UTF-8.
+
+// Each omitted run's endpoints point to one another. Between two visible
+// bytes a backwards scan encounters at most one omitted run, however deep
+// the nesting was. Truncation happens at a visible byte, outside a run.
+fn omit_bracket(output: &mut [u8], runs: &mut [usize], at: usize) {
+    let start = if at > 0 && output[at - 1] == OMIT {
+        runs[at - 1]
+    } else {
+        at
+    };
+    let end = if output.get(at + 1) == Some(&OMIT) {
+        runs[at + 1]
+    } else {
+        at
+    };
+    output[at] = OMIT;
+    runs[start] = end;
+    runs[end] = start;
+}
+
+fn visible_back<'a>(
+    output: &'a [u8],
+    runs: &'a [usize],
+    start: usize,
+) -> impl Iterator<Item = (usize, u8)> + 'a {
+    let mut end = output.len();
+    std::iter::from_fn(move || {
+        while end > start {
+            end -= 1;
+            let byte = output[end];
+            if byte != OMIT {
+                return Some((end, byte));
+            }
+            end = runs[end];
+        }
+        None
+    })
 }
 
 /// Index of the `>` that closes the type argument list opened at `open`.
