@@ -36,16 +36,6 @@ fn codeview<'a>(file: &'a object::File<'a>) -> Result<object::CodeView<'a>, Erro
         })
 }
 
-/// Whether `pdb` is the one `image` was linked with (same GUID). A PDB from
-/// another link would name functions at wrong addresses.
-pub(super) fn pdb_matches(image: &[u8], pdb: &[u8]) -> Result<bool, Error> {
-    let file = parse(image)?;
-    let codeview = codeview(&file)?;
-    let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
-    let information = pdb.pdb_information().map_err(pdb_error)?;
-    Ok(information.guid.to_bytes_le() == codeview.guid())
-}
-
 /// The CodeView record kinds (cvinfo.h) that `pdb2` 0.11 parses as
 /// `SymbolData::Procedure`: `S_LPROC32`, `S_GPROC32`, their `_ST`, `_ID` and
 /// `_DPC` forms, as the `match` in its `TryFromCtx for SymbolData` lists
@@ -74,7 +64,10 @@ fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
 /// symbol. A monomorphized copy is internal to its object file and has no
 /// public symbol, so the executable must be built with debug information
 /// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
-pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'static>, Error> {
+pub(super) fn text_section(
+    image: &[u8],
+    pdb: &[u8],
+) -> Result<Option<TextSection<'static>>, Error> {
     let file = parse(image)?;
     if file.format() != BinaryFormat::Pe {
         return Err(Error::new(
@@ -104,18 +97,30 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'stat
 
     let mut pdb = pdb2::PDB::open(std::io::Cursor::new(pdb)).map_err(pdb_error)?;
     let information = pdb.pdb_information().map_err(pdb_error)?;
-    if information.guid.to_bytes_le() != codeview.guid() {
-        return Err(Error::new(
-            ErrorKind::Pdb,
-            "the PDB is not the one this executable was linked with".to_owned(),
-        ));
+    let (guid, info_age) = (information.guid.to_bytes_le(), information.age);
+    if guid != codeview.guid() {
+        return Ok(None);
+    }
+    let debug = pdb.debug_information().map_err(pdb_error)?;
+    // The linker records the original age in DBI. Other tools may advance
+    // the Info stream's age without changing the linked symbol addresses.
+    if !debug
+        .age()
+        .map_or(info_age >= codeview.age(), |age| age == codeview.age())
+    {
+        return Ok(None);
     }
     let addresses = pdb.address_map().map_err(pdb_error)?;
 
+    let absolute_end = base.checked_add(end).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Parse,
+            "PE text address runs past the end of the address space",
+        )
+    })?;
     let inside = |rva: u64| (start..end).contains(&rva);
     // Address -> (length, name, function), procedures first.
     let mut found: BTreeMap<u64, (u64, String, bool)> = BTreeMap::new();
-    let debug = pdb.debug_information().map_err(pdb_error)?;
     let mut modules = debug.modules().map_err(pdb_error)?;
     // The executable's own crate is linked as rustc objects directly, its
     // dependencies from archives. Without debug information those objects
@@ -171,7 +176,7 @@ pub(super) fn text_section(image: &[u8], pdb: &[u8]) -> Result<TextSection<'stat
         .into_iter()
         .map(|(rva, (length, name, function))| (base + rva, length, Cow::Owned(name), function))
         .collect();
-    counted_functions(symbols, TEXT, SizeSource::PdbLength, size, base + end)
+    counted_functions(symbols, TEXT, SizeSource::PdbLength, size, absolute_end).map(Some)
 }
 
 /// The reason to stop when the PDB cannot name the copies: the executable's

@@ -345,3 +345,20 @@ fn elf_mapping_symbols_are_neither_functions_nor_boundaries() {
         [(V0_MAIN.to_owned(), 32)]
     );
 }
+
+#[test]
+fn automatic_pdb_search_ignores_remote_and_device_prefixes() {
+    let binary = std::path::Path::new("out/app.exe");
+    for name in [
+        r"\\example.invalid\share\app.pdb",
+        "//example.invalid/share/app.pdb",
+        r"\\?\C:\app.pdb",
+        r"\\.\pipe\app.pdb",
+    ] {
+        assert_eq!(
+            super::pdb_candidates(name, binary),
+            [binary.with_extension("pdb")],
+            "{name:?}"
+        );
+    }
+}

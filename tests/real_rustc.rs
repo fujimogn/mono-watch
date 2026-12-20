@@ -669,3 +669,57 @@ fn track_compares_the_previous_record_before_replacing_the_same_commit() {
     assert!(ok, "{stderr}");
     assert!(!stdout.contains("app::widen  copies 2→3"), "{stdout}");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_local_adjacent_pdb_is_used_when_the_linked_path_cannot_be_read() {
+    let dir = scratch("pdb-fallback");
+    let original = build(&dir, "app", PROGRAM);
+    let moved = dir.join("moved");
+    std::fs::create_dir(&moved).unwrap();
+    let executable = moved.join("app");
+    std::fs::copy(&original, &executable).unwrap();
+    std::fs::copy(
+        original.with_extension("pdb"),
+        executable.with_extension("pdb"),
+    )
+    .unwrap();
+    std::fs::write(original.with_extension("pdb"), b"unreadable PDB contents").unwrap();
+    let analysis = mono_watch::analyze_file(&executable, &mono_watch::ReadOptions::default())
+        .expect("the adjacent PDB should be tried");
+    assert!(
+        analysis
+            .groups
+            .iter()
+            .any(|group| group.key == "app::widen" && group.copies == 2)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn pe_requires_the_age_of_the_original_link_in_addition_to_its_guid() {
+    use object::Object as _;
+    let dir = scratch("pdb-age");
+    let binary = build(&dir, "app", PROGRAM);
+    let mut image = std::fs::read(&binary).unwrap();
+    let pdb_bytes = std::fs::read(binary.with_extension("pdb")).unwrap();
+    let cv = object::File::parse(image.as_slice())
+        .unwrap()
+        .pdb_info()
+        .unwrap()
+        .unwrap();
+    let age = cv.age();
+    let guid = cv.guid();
+    let mut pdb = pdb2::PDB::open(std::io::Cursor::new(&pdb_bytes)).unwrap();
+    assert_eq!(pdb.debug_information().unwrap().age(), Some(age));
+    mono_watch::analyze_pe(&image, &pdb_bytes).expect("unmodified linked pair");
+    let header = image
+        .windows(24)
+        .position(|bytes| {
+            bytes[..4] == *b"RSDS" && bytes[4..20] == guid && bytes[20..24] == age.to_le_bytes()
+        })
+        .expect("CodeView record");
+    image[header + 20..header + 24].copy_from_slice(&age.checked_add(1).unwrap().to_le_bytes());
+    let error = mono_watch::analyze_pe(&image, &pdb_bytes).expect_err("different link age");
+    assert_eq!(error.kind(), mono_watch::ErrorKind::Pdb);
+}

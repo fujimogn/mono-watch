@@ -122,15 +122,21 @@ pub fn analyze(data: &[u8]) -> Result<Analysis, Error> {
 /// As [`analyze`], and also when the PDB is not the one the executable was
 /// linked with or lacks the debug information that names the copies.
 pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, Error> {
-    Ok(group(pe::text_section(image, pdb)?, image.len() as u64))
+    let section = pe::text_section(image, pdb)?.ok_or_else(|| {
+        Error::new(
+            ErrorKind::Pdb,
+            "the PDB is not the one this executable was linked with",
+        )
+    })?;
+    Ok(group(section, image.len() as u64))
 }
 
 /// Reads the executable at `binary` and groups its functions. ELF and Mach-O
 /// carry their function symbols; a Windows executable names the PDB that
 /// does. Unless `options.pdb` gives it, that path is tried first, then the
 /// PDB beside the executable with the same stem, also with `-` as `_` (the
-/// build directory moved); the first whose GUID matches the executable is
-/// used.
+/// build directory moved). Embedded network and device paths are ignored.
+/// The first readable PDB matching the executable's link identity is used.
 ///
 /// # Errors
 /// As [`analyze_pe`], and when a file cannot be read, the PDB is missing, or
@@ -151,34 +157,31 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
         }
         return analyze(&data);
     };
-    let candidates = match &options.pdb {
-        Some(pdb) => vec![pdb.clone()],
-        None => pdb_candidates(&named, binary),
-    };
-    // The first whose GUID matches is the one the executable was linked
-    // with.
-    let mut stale = None;
-    for path in &candidates {
-        if !path.is_file() {
-            continue;
-        }
-        let pdb = read(path)?;
-        if pe::pdb_matches(&data, &pdb)? {
-            return analyze_pe(&data, &pdb);
-        }
-        stale.get_or_insert(path);
+    if let Some(path) = &options.pdb {
+        return analyze_pe(&data, &read(path)?).map_err(|error| error.with_path(path));
     }
-    Err(Error::new(
-        ErrorKind::Pdb,
-        match (stale, &options.pdb) {
-            (Some(path), _) => format!(
-                "the PDB {} is not the one this executable was linked with",
-                path.display()
+    let mut failure = None;
+    for path in pdb_candidates(&named, binary) {
+        let pdb = match std::fs::read(&path) {
+            Ok(pdb) => pdb,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                failure.get_or_insert_with(|| Error::io("read", &path, error));
+                continue;
+            }
+        };
+        let error = match pe::text_section(&data, &pdb) {
+            Ok(Some(section)) => return Ok(group(section, data.len() as u64)),
+            Ok(None) => Error::new(
+                ErrorKind::Pdb,
+                "the PDB is not the one this executable was linked with",
             ),
-            (None, Some(path)) => format!("cannot find the PDB {}", path.display()),
-            (None, None) => format!("cannot find the PDB {named}"),
-        },
-    ))
+            Err(error) => error,
+        };
+        failure.get_or_insert_with(|| error.with_path(&path));
+    }
+    Err(failure
+        .unwrap_or_else(|| Error::new(ErrorKind::Pdb, format!("cannot find the PDB {named}"))))
 }
 
 /// Where the PDB of `binary` may be: the path the executable names, the PDB
@@ -186,7 +189,13 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
 /// `my-app.exe` beside `my_app.pdb`).
 fn pdb_candidates(named: &str, binary: &Path) -> Vec<PathBuf> {
     let beside = binary.with_extension("pdb");
-    let mut paths = vec![PathBuf::from(named), beside.clone()];
+    let mut paths = Vec::with_capacity(3);
+    // The executable supplies this string. Windows treats slash and
+    // backslash alike in network and device prefixes.
+    if !matches!(named.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
+        paths.push(PathBuf::from(named));
+    }
+    paths.push(beside.clone());
     if let Some(stem) = binary.file_stem().and_then(|stem| stem.to_str())
         && stem.contains('-')
     {
