@@ -208,8 +208,8 @@ fn arbitrary_symbol_names_never_panic() {
     }
 }
 
-/// The one-pass brace normalization gives what the frozen reference's
-/// replace-then-scan gives, on runs of braces, `#` with and without digits,
+/// The one-pass brace normalization agrees with the reference on runs of
+/// braces, `#` with and without digits,
 /// and characters of more than one byte.
 #[test]
 fn brace_normalization_matches_the_reference() {

@@ -1,5 +1,5 @@
-//! The implementations before the 0.1.1 speed-up, kept only as the reference
-//! the faster code must match byte for byte.
+//! Slower reference implementations kept to check the production code.
+//! Group keys include the closure ordinal rule introduced in 0.2.1.
 
 use std::collections::BTreeMap;
 
@@ -20,25 +20,24 @@ pub(crate) fn normalize(demangled: &str) -> String {
     strip_type_arguments(&normalize_braces(demangled))
 }
 
-/// Legacy writes `{{closure}}`, v0 writes `{closure#0}`; both become
-/// `{closure}`. The same applies to shims such as `{shim:vtable#0}`.
+/// Fold doubled braces and remove indices at closing braces except for closures.
 fn normalize_braces(name: &str) -> String {
     let name = name.replace("{{", "{").replace("}}", "}");
     let mut out = String::with_capacity(name.len());
-    let mut rest = name.as_str();
-    while let Some(hash) = rest.find('#') {
-        let digits = rest[hash + 1..]
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len() - hash - 1);
-        let after = hash + 1 + digits;
-        if digits > 0 && rest[after..].starts_with('}') {
-            out.push_str(&rest[..hash]);
+    for part in name.split_inclusive('}') {
+        if let Some((prefix, index)) = part
+            .strip_suffix('}')
+            .and_then(|body| body.rsplit_once('#'))
+            && !index.is_empty()
+            && index.bytes().all(|byte| byte.is_ascii_digit())
+            && !prefix.ends_with("{closure")
+        {
+            out.push_str(prefix);
+            out.push('}');
         } else {
-            out.push_str(&rest[..after]);
+            out.push_str(part);
         }
-        rest = &rest[after..];
     }
-    out.push_str(rest);
     out
 }
 
