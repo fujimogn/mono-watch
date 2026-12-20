@@ -10,7 +10,7 @@
 //! use mono_watch::{Base, Cache, Conditions, ReadOptions, Record, RenderOptions};
 //!
 //! let analysis = mono_watch::analyze_file("target/release/app".as_ref(), &ReadOptions::default())?;
-//! let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0 (29483883e 2025-08-04)", "");
+//! let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.100.1 (20ddd0171 2026-11-25)", "");
 //! let record = Record::new(conditions, "0123abc", analysis);
 //! Cache::new("records").store(&record)?;
 //! let mut options = RenderOptions::default();

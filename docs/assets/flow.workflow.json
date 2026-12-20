@@ -3,138 +3,89 @@
   "diagram_type": "workflow",
   "meta": {
     "title": "mono-watch",
-    "subtitle": "show, diff and track",
     "output": "flow.html",
     "quality_profile": "showcase"
   },
   "lanes": [
     {
-      "id": "read",
-      "label": "Read"
+      "id": "analysis",
+      "label": "Read and report"
     },
     {
-      "id": "compare",
-      "label": "Compare"
-    },
-    {
-      "id": "out",
-      "label": "Report"
+      "id": "cache",
+      "label": "Save for later"
     }
   ],
   "phases": [],
   "groups": [],
   "mainPath": [
-    "exe",
-    "group",
-    "compare",
-    "json"
+    "input",
+    "command",
+    "report"
   ],
   "nodes": [
     {
-      "id": "exe",
-      "lane": "read",
+      "id": "input",
+      "lane": "analysis",
       "col": 0,
-      "type": "frontend",
+      "type": "external",
       "label": "Executable",
-      "sublabel": "ELF, Mach-O, PE"
+      "sublabel": "ELF, Mach-O, PE",
+      "width": 80
     },
     {
-      "id": "group",
-      "lane": "read",
+      "id": "command",
+      "lane": "analysis",
       "col": 2,
       "type": "backend",
-      "label": "Group",
-      "sublabel": "drop type args"
+      "label": "show · diff · track",
+      "sublabel": "group function copies",
+      "width": 170
     },
     {
-      "id": "compare",
-      "lane": "compare",
-      "col": 3,
-      "type": "backend",
-      "label": "Compare",
-      "sublabel": "diff, track"
+      "id": "report",
+      "lane": "analysis",
+      "col": 5,
+      "type": "frontend",
+      "label": "Report",
+      "sublabel": "text or JSON",
+      "width": 108
     },
     {
       "id": "record",
-      "lane": "compare",
-      "col": 5,
-      "type": "database",
-      "label": "Record",
-      "sublabel": "JSON per commit"
-    },
-    {
-      "id": "text",
-      "lane": "out",
+      "lane": "cache",
       "col": 2,
-      "type": "frontend",
-      "label": "Text",
-      "sublabel": "table"
-    },
-    {
-      "id": "json",
-      "lane": "out",
-      "col": 5,
-      "type": "frontend",
-      "label": "JSON",
-      "sublabel": "--format json"
+      "type": "database",
+      "label": "Saved record",
+      "sublabel": "JSON per commit",
+      "width": 170
     }
   ],
   "edges": [
     {
-      "id": "exe-group",
-      "from": "exe",
-      "to": "group"
+      "id": "read",
+      "from": "input",
+      "to": "command",
+      "route": "straight"
     },
     {
-      "id": "group-compare",
-      "from": "group",
-      "to": "compare",
-      "fromSide": "right",
-      "toSide": "top"
+      "id": "report",
+      "from": "command",
+      "to": "report",
+      "route": "straight"
     },
     {
-      "id": "record-compare",
-      "from": "record",
-      "to": "compare",
-      "label": "base"
-    },
-    {
-      "id": "group-text",
-      "from": "group",
-      "to": "text",
-      "label": "show",
+      "id": "save",
+      "from": "command",
+      "to": "record",
+      "label": "track writes",
       "fromSide": "bottom",
       "toSide": "top",
       "route": "straight",
       "labelAt": [
-        300,
-        222
+        352,
+        172
       ]
-    },
-    {
-      "id": "compare-text",
-      "from": "compare",
-      "to": "text",
-      "fromSide": "left",
-      "toSide": "right",
-      "via": [
-        [
-          365,
-          243
-        ],
-        [
-          365,
-          367
-        ]
-      ]
-    },
-    {
-      "id": "compare-json",
-      "from": "compare",
-      "to": "json",
-      "fromSide": "bottom",
-      "toSide": "top",
-      "route": "drop"
     }
   ],
   "cards": []

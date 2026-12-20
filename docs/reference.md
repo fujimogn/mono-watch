@@ -5,6 +5,42 @@ How to read the table, every option, Windows, and what a run costs. The
 
 ## Reading the output
 
+### Example report
+
+[This example program](../tests/fixtures/example.rs) calls one generic
+function, `describe`, with five types and sorts two kinds of slice. Build it
+from the repository root, then save a record and report the eleven largest
+duplicate groups:
+
+```sh
+rustc -O -C codegen-units=1 --crate-name app tests/fixtures/example.rs -o example
+mono-watch track example --name example --triple "$(rustc --print host-tuple)" \
+  --rustc "$(rustc -V)" --build-conditions "-O -C codegen-units=1" \
+  --commit "$(git rev-parse HEAD)" --cache-dir records --own-crates app --top 11
+```
+
+```text
+mono-watch: example (x86_64-unknown-linux-gnu, rustc 1.100.1 (20ddd0171 2026-11-25))
+  base: none
+  .text 277,974 B  file 4,546,320 B  in functions 98.7%
+  breakdown: own 3,376 B  other 85,524 B  std 185,407 B  unattributed 3,667 B
+  top 11 duplicated (2+ copies, by total size)
+       total B  copies   share  name
+        14,712       5    5.3%  core::cell::once::OnceCell::try_init
+         6,787       5    2.4%  core::slice::sort::unstable::quicksort::quicksort
+         6,755       4    2.4%  core::slice::sort::shared::smallsort::small_sort_general
+         6,282      55    2.3%  core::ptr::drop_glue
+         5,566       2    2.0%  core::slice::sort::stable::quicksort::quicksort
+         3,436       2    1.2%  core::slice::sort::stable::drift::sort
+         2,029       5    0.7%  app::describe
+         1,914       2    0.7%  alloc::collections::btree::map::IntoIter::dying_next
+         1,869       6    0.7%  rustc_demangle::v0::Printer::print_sep_list
+         1,649       2    0.6%  core::slice::sort::shared::smallsort::sort8_stable
+         1,486       7    0.5%  core::slice::sort::shared::pivot::median3_rec
+  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.
+```
+
+
 | Line | Meaning |
 | --- | --- |
 | header | executable name, target and `rustc`, then the base: `base <commit>`, or `base: none`, `base: missing (<commit>)` or `base: unreadable (<commit>): <reason>` when there is nothing to compare with |
@@ -60,6 +96,12 @@ sides, the CLI writes a note to stderr, including with `--format json`.
 
 ## Running it
 
+Install with `cargo install mono-watch --locked`. To build the development
+version, use `cargo install --git https://github.com/fujimogn/mono-watch`.
+Set `RUSTFLAGS="-C target-cpu=native"` if you want that build optimized
+for the CPU where you will run it.
+
+
 Build the executable outside any parent Cargo workspace (or give it its own
 `[workspace]` table). Inside a parent workspace, `cargo build` joins that
 workspace: the executable lands in the parent's `target` directory and is
@@ -84,6 +126,26 @@ be written is a note in the table, not a failure.
 Records are compared only when the target, `rustc` and build conditions are
 the same, so a toolchain update starts a new series instead of showing a
 false change.
+
+### Track a build
+
+Run from the project checkout after building its release executable. Save
+the base build the same way in the same cache before comparing.
+
+```sh
+mono-watch track target/release/app --name app \
+  --triple "$(rustc --print host-tuple)" \
+  --rustc "$(rustc -V)" --build-conditions release \
+  --commit "$(git rev-parse HEAD)" \
+  --base "$(git merge-base HEAD origin/main)" \
+  --cache-dir records --own-crates app
+```
+
+Pass the full `rustc -V` line to preserve the commit and date that
+distinguish two nightlies of the same version. Use a build-conditions value
+that describes any flags or profile settings that can change the code.
+If you change how you describe the compiler or build flags, recreate the
+base record with the same values.
 
 ## Configuration
 
@@ -178,14 +240,6 @@ option is expected.
 
 Records written by 0.1 (schema 1) are read by 0.2 unchanged, at the same
 path in the cache.
-
-The `rustc` value is part of a record's path. The 0.1 README passed only the
-version (`rustc -V | cut -d' ' -f2`, such as `1.100.1`); the 0.2 README
-passes the whole line (`rustc -V`, such as `rustc 1.100.1 (20ddd0171
-2026-11-25)`), so two nightlies of one version are kept apart. Pass the same
-value as before and the series goes on; switch to the whole line and the
-first run after the switch finds no base record (`base: missing`), and the
-series continues from there.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
 `analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
@@ -324,7 +378,7 @@ mono-watch show target\release\app.exe --own-crates app
 ```
 
 and `track` takes its values from `rustc` and `git` the same way as the
-shell example in the [README](../README.md#quick-start):
+[shell example above](#track-a-build):
 
 ```powershell
 $env:CARGO_PROFILE_RELEASE_DEBUG = "line-tables-only"
@@ -343,13 +397,16 @@ a program, and `--name=value` works in every shell.
 
 ## Cost
 
-As of 0.2.0, one `track` run on an 8.2 MB ELF executable takes 122.4
-million user-space instructions, 28% fewer than 0.1.1, and on a 1.6 MB one
-34.0 million ([0.2.0 release notes](release/v0-2-0.md#performance)). In a
-project check, the release build of the watched executables costs far more
-than the analysis. Wall time and the per-phase numbers of 0.1.0 are in the
-[0.1.0 release notes](release/v0-1-0.md#measured), and 0.1.1's 29.4% cut in
-the [0.1.1 release notes](release/v0-1-1.md#performance).
+During development of mono-watch 0.2.1, one Linux x86_64 `track` run
+with both a cache record and `--record-out` used 18.7 million user-space
+instructions after the serialization change. See the [0.2.1 release
+notes](release/v0-2-1.md#performance) for the comparison and test setup.
+
+On different inputs, mono-watch 0.2.0 measured 122.4 million instructions
+for an 8.2 MB ELF executable and 34.0 million for a 1.6 MB executable.
+See the [0.2.0 release notes](release/v0-2-0.md#performance) for those
+measurements and the [0.1.0 release notes](release/v0-1-0.md#measured)
+for wall times and per-phase results.
 
 When a debug build runs mono-watch (an `xtask`, say), set `opt-level = 3`
 for it and the crates that read the executable; unoptimized, one run took
