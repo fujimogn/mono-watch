@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Conditions, Error, Lookup, ReadOptions, Record, analyze_file, compare,
+    Base, Cache, Comparison, Conditions, Error, Lookup, ReadOptions, Record, analyze_file, compare,
     render_json, render_text,
 };
 
@@ -139,10 +139,37 @@ fn run_show(show: &Show) -> Result<String, Failure> {
     Ok(render(&head, Base::NotGiven, &show.display))
 }
 
+/// Old records and legacy symbols may have closure keys without ordinals.
+fn note_closure_keys(comparison: &Comparison) {
+    let unnumbered: std::collections::BTreeMap<_, _> = comparison
+        .changes
+        .iter()
+        .filter(|change| change.key.contains("{closure}"))
+        .map(|change| (change.key.as_str(), change))
+        .collect();
+    if unnumbered.is_empty() {
+        return;
+    }
+    let numbered = regex_lite::Regex::new(r"\{closure#[0-9]+\}").expect("closure marker");
+    if comparison.changes.iter().any(|change| {
+        let old_key = numbered.replace_all(&change.key, "{closure}");
+        old_key != change.key
+            && unnumbered.get(old_key.as_ref()).is_some_and(|old| {
+                (old.before_copies > 0 && change.after_copies > 0)
+                    || (old.after_copies > 0 && change.before_copies > 0)
+            })
+    }) {
+        eprintln!(
+            "mono-watch: note: closure keys differ in numbering; regenerate both records from their executables with the same mono-watch version before comparing closure groups"
+        );
+    }
+}
+
 fn run_diff(diff: &Diff) -> Result<String, Failure> {
     let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
     let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
     let comparison = compare(&old.analysis, &new.analysis);
+    note_closure_keys(&comparison);
     // An executable has no commit; its path names it instead.
     let base = Base::Found {
         commit: &old.commit,
@@ -184,6 +211,9 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         Some((_, Lookup::Found(base))) => Some(compare(&base.analysis, &head.analysis)),
         _ => None,
     };
+    if let Some(comparison) = &comparison {
+        note_closure_keys(comparison);
+    }
     let base = match (&loaded, &comparison) {
         (None, _) => Base::NotGiven,
         // The base record was found under the head's own conditions.

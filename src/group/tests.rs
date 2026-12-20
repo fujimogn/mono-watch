@@ -32,9 +32,14 @@ const PAIRS: &[(&str, &str, &str)] = &[
 ];
 
 #[test]
-fn v0_and_legacy_give_the_same_key() {
+fn v0_and_legacy_agree_except_for_closure_ordinals() {
     for &(v0, legacy, key) in PAIRS {
-        assert_eq!(group_key(v0), key, "v0 {v0}");
+        let v0_key = if key.ends_with("{closure}") {
+            key.replace("{closure}", "{closure#0}")
+        } else {
+            key.to_owned()
+        };
+        assert_eq!(group_key(v0), v0_key, "v0 {v0}");
         assert_eq!(group_key(legacy), key, "legacy {legacy}");
     }
 }
@@ -67,8 +72,8 @@ fn type_arguments_are_removed_with_nesting_and_arrows() {
 }
 
 #[test]
-fn closure_and_shim_markers_keep_their_name_but_lose_the_index() {
-    assert_eq!(normalize("a::f::{closure#12}"), "a::f::{closure}");
+fn only_closure_markers_keep_their_index() {
+    assert_eq!(normalize("a::f::{closure#12}"), "a::f::{closure#12}");
     assert_eq!(normalize("a::f::{{closure}}"), "a::f::{closure}");
     assert_eq!(
         normalize("<a::S as b::Tr>::go::{shim:vtable#0}"),

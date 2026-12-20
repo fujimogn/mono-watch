@@ -137,9 +137,8 @@ pub(crate) fn normalize(name: &str) -> String {
     key
 }
 
-/// Legacy writes `{{closure}}`, v0 writes `{closure#0}`; both become
-/// `{closure}`. The same applies to shims such as `{shim:vtable#0}`. Writes
-/// the result to `out`.
+/// Legacy closures have no ordinal. Keep the ordinal in v0 closure names,
+/// while continuing to drop the indices on other markers such as shims.
 fn normalize_braces(name: &str, out: &mut String) {
     out.clear();
     if !name.contains(['{', '}', '#']) {
@@ -147,9 +146,9 @@ fn normalize_braces(name: &str, out: &mut String) {
         return;
     }
     // One pass over the bytes, the same result as replacing `{{` with `{`,
-    // then `}}` with `}`, then dropping `#<digits>` before a `}`: a run of
+    // then `}}` with `}`, then dropping non-closure indices: a run of
     // n braces becomes (n + 1) / 2 of them, and `#` and its digits are
-    // dropped when a `}` follows them. Only ASCII bytes are cut at, so
+    // dropped when a `}` follows them, except in `{closure#...}`. Only ASCII bytes are cut at, so
     // every slice is on a character boundary.
     let bytes = name.as_bytes();
     let (mut at, mut start) = (0, 0);
@@ -170,7 +169,10 @@ fn normalize_braces(name: &str, out: &mut String) {
                     .take_while(|b| b.is_ascii_digit())
                     .count();
                 let after = at + 1 + digits;
-                if digits > 0 && bytes.get(after) == Some(&b'}') {
+                if digits > 0
+                    && bytes.get(after) == Some(&b'}')
+                    && !name[..at].ends_with("{closure")
+                {
                     out.push_str(&name[start..at]);
                     start = after;
                 }

@@ -528,3 +528,96 @@ fn diff_names_the_conditions_that_differ() {
     let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["base"]["conditions"], "unknown");
 }
+
+#[test]
+fn distinct_v0_closure_sites_keep_their_ordinal_across_instantiations() {
+    let program = r#"
+use std::hint::black_box;
+
+#[inline(never)]
+fn call(function: &dyn Fn(u64) -> u64, value: u64) -> u64 {
+    black_box(function)(value)
+}
+
+#[inline(never)]
+fn demo(input: u64) -> u64 {
+    let first = |value: u64| black_box(value).wrapping_add(17);
+    let second = |value: u64| black_box(value).wrapping_mul(19);
+    call(&first, input) ^ call(&second, input)
+}
+
+#[inline(never)]
+fn generic<T>(input: u64) -> u64 {
+    let add_size = |value: u64| black_box(value).wrapping_add(size_of::<T>() as u64);
+    call(&add_size, input)
+}
+
+fn main() {
+    let value = black_box(3);
+    println!("{}", demo(value) ^ generic::<u8>(value) ^ generic::<u32>(value));
+}
+"#;
+    let dir = scratch("closure-sites");
+    let mut flags = vec!["-C", "symbol-mangling-version=v0"];
+    if cfg!(windows) {
+        flags.extend(["-C", "debuginfo=line-tables-only"]);
+    }
+    let binary = build_with(&dir, "app", program, &flags);
+    let analysis =
+        mono_watch::analyze_file(&binary, &mono_watch::ReadOptions::default()).expect("analyze");
+    let groups = |function: &str| {
+        analysis
+            .groups
+            .iter()
+            .filter_map(|group| {
+                let suffix = group.key.strip_prefix(function)?;
+                (suffix.starts_with('{') && !suffix.contains("::"))
+                    .then_some((suffix, group.copies))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        groups("app::demo::"),
+        std::collections::BTreeMap::from([("{closure#0}", 1), ("{closure#1}", 1)])
+    );
+    assert_eq!(
+        groups("app::generic::"),
+        std::collections::BTreeMap::from([("{closure#0}", 2)])
+    );
+
+    let mut old: serde_json::Value = serde_json::from_str(
+        &mono_watch::Record::new(
+            mono_watch::Conditions::new("app", "", "", ""),
+            "old",
+            analysis,
+        )
+        .to_json_string(),
+    )
+    .unwrap();
+    // A pre-0.2.1 record used an unnumbered key for this generic closure.
+    let old_groups = old["groups"].as_array_mut().expect("record groups");
+    let closure = old_groups
+        .iter_mut()
+        .find(|group| group["key"] == "app::generic::{closure#0}")
+        .expect("generic closure");
+    closure["key"] = serde_json::json!("app::generic::{closure}");
+    let old_path = dir.join("old.json");
+    std::fs::write(&old_path, old.to_string()).unwrap();
+    let (ok, stdout, stderr) = tool(&[
+        "diff",
+        old_path.to_str().unwrap(),
+        binary.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stderr.contains("closure keys differ in numbering"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("regenerate both records"), "{stderr}");
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&stdout).is_ok(),
+        "{stdout}"
+    );
+}
