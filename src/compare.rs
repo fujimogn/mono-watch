@@ -13,12 +13,32 @@ pub struct Change {
     pub after_copies: u64,
     pub before_bytes: u64,
     pub after_bytes: u64,
+    before_crate: Option<String>,
+    after_crate: Option<String>,
 }
 
 impl Change {
     #[must_use]
     pub fn delta(&self) -> i64 {
         signed(self.after_bytes) - signed(self.before_bytes)
+    }
+
+    /// The crate recorded for this group in the baseline.
+    #[must_use]
+    pub fn before_crate(&self) -> Option<&str> {
+        self.before_crate.as_deref()
+    }
+
+    /// The crate recorded for this group in the current analysis.
+    #[must_use]
+    pub fn after_crate(&self) -> Option<&str> {
+        self.after_crate.as_deref()
+    }
+
+    /// The current crate, or the baseline crate for a removed group.
+    #[must_use]
+    pub fn crate_name(&self) -> Option<&str> {
+        self.after_crate().or_else(|| self.before_crate())
     }
 
     /// Whether the group is new, removed or changed.
@@ -82,35 +102,24 @@ impl Comparison {
 /// Compares two analyses group by group.
 #[must_use]
 pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {
-    #[derive(Default)]
-    struct Counts {
-        copies: u64,
-        bytes: u64,
-    }
-    let mut groups: BTreeMap<&str, (Counts, Counts)> = BTreeMap::new();
+    let mut groups = BTreeMap::<&str, (Option<&crate::Group>, Option<&crate::Group>)>::new();
     for group in &base.groups {
-        groups.entry(&group.key).or_default().0 = Counts {
-            copies: group.copies,
-            bytes: group.bytes,
-        };
+        groups.entry(&group.key).or_default().0 = Some(group);
     }
     for group in &head.groups {
-        groups.entry(&group.key).or_default().1 = Counts {
-            copies: group.copies,
-            bytes: group.bytes,
-        };
+        groups.entry(&group.key).or_default().1 = Some(group);
     }
     let mut changes: Vec<Change> = groups
         .into_iter()
-        .filter(|(_, (before, after))| {
-            signed(before.bytes) != signed(after.bytes) || before.copies != after.copies
-        })
+        .filter(|(_, (before, after))| before != after)
         .map(|(key, (before, after))| Change {
             key: key.to_owned(),
-            before_copies: before.copies,
-            after_copies: after.copies,
-            before_bytes: before.bytes,
-            after_bytes: after.bytes,
+            before_copies: before.map_or(0, |group| group.copies),
+            after_copies: after.map_or(0, |group| group.copies),
+            before_bytes: before.map_or(0, |group| group.bytes),
+            after_bytes: after.map_or(0, |group| group.bytes),
+            before_crate: before.map(|group| group.crate_name.clone()),
+            after_crate: after.map(|group| group.crate_name.clone()),
         })
         .collect();
     changes.sort_by(|a, b| b.delta().cmp(&a.delta()).then_with(|| a.key.cmp(&b.key)));
@@ -122,7 +131,7 @@ pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {
     }
 }
 
-fn signed(value: u64) -> i64 {
+pub(crate) fn signed(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 

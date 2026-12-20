@@ -12,8 +12,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, Cache, Comparison, Conditions, Error, Lookup, ReadOptions, Record, analyze_file, compare,
-    render_json, render_text,
+    Base, BaseSource, Cache, Comparison, Conditions, Error, Lookup, ReadOptions, Record,
+    analyze_file, compare, render_json, render_text,
 };
 
 mod cli;
@@ -106,7 +106,7 @@ fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis))
+    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis).with_current_grouping_rules())
 }
 
 fn failure(path: &Path, error: &Error) -> Failure {
@@ -115,7 +115,7 @@ fn failure(path: &Path, error: &Error) -> Failure {
 
 /// A record JSON or an executable. Open a record source just once, including
 /// when it is a pipe. A literal "-" reads a record from standard input.
-fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
+fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<(Record, BaseSource), Failure> {
     let io = |error: io::Error| {
         (
             path.display().to_string(),
@@ -131,8 +131,12 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failu
             let bytes = input.fill_buf().map_err(io)?;
             match bytes.iter().find(|byte| !byte.is_ascii_whitespace()) {
                 Some(b'{') => break,
-                Some(_) => return executable(path, pdb),
-                None if bytes.is_empty() => return executable(path, pdb),
+                Some(_) => {
+                    return executable(path, pdb).map(|record| (record, BaseSource::Executable));
+                }
+                None if bytes.is_empty() => {
+                    return executable(path, pdb).map(|record| (record, BaseSource::Executable));
+                }
                 None => {
                     let consumed = bytes.len();
                     input.consume(consumed);
@@ -141,7 +145,9 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failu
         }
         input.read_to_string(&mut text).map_err(io)?;
     }
-    Record::from_json_str(&text).map_err(|e| failure(path, &e))
+    Record::from_json_str(&text)
+        .map(|record| (record, BaseSource::Record))
+        .map_err(|e| failure(path, &e))
 }
 
 fn run_show(show: &Show) -> Result<String, Failure> {
@@ -179,17 +185,24 @@ fn note_closure_keys(comparison: &Comparison) {
     }
 }
 
-fn run_diff(diff: &Diff) -> Result<String, Failure> {
-    let old = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
-    let new = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
-    let comparison = compare(&old.analysis, &new.analysis);
+fn compare_records(base: &Record, head: &Record) -> Option<Comparison> {
+    if base.grouping_rules().is_none() || base.grouping_rules() != head.grouping_rules() {
+        return None;
+    }
+    let comparison = compare(&base.analysis, &head.analysis);
     note_closure_keys(&comparison);
-    // An executable has no commit; its path names it instead.
-    let base = Base::Found {
-        commit: &old.commit,
-        path: old.commit.is_empty().then_some(diff.old.as_path()),
-        comparison: &comparison,
-        conditions: Some(&old.conditions),
+    Some(comparison)
+}
+
+fn run_diff(diff: &Diff) -> Result<String, Failure> {
+    let (old, source) = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
+    let (new, _) = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
+    let comparison = compare_records(&old, &new);
+    let base = Base::Measured {
+        record: &old,
+        source,
+        path: Some(diff.old.as_path()),
+        comparison: comparison.as_ref(),
     };
     Ok(render(&new, base, &diff.display))
 }
@@ -213,14 +226,13 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     let comparison;
     let base = match &loaded {
         None => Base::NotGiven,
-        Some((commit, Lookup::Found(base))) => {
-            comparison = compare(&base.analysis, &head.analysis);
-            note_closure_keys(&comparison);
-            Base::Found {
-                commit,
+        Some((_, Lookup::Found(base))) => {
+            comparison = compare_records(base, &head);
+            Base::Measured {
+                record: base,
+                source: BaseSource::Record,
                 path: None,
-                comparison: &comparison,
-                conditions: Some(&base.conditions),
+                comparison: comparison.as_ref(),
             }
         }
         Some((commit, Lookup::Unreadable { error, .. })) => Base::Unreadable { commit, error },

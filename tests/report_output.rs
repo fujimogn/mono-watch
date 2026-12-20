@@ -1,4 +1,4 @@
-//! The exact CLI output of the public 0.2.1 release, including JSON key order.
+//! CLI output across commands, base availability, formats and filters.
 //! For an intentional change, capture the same cases on the approved binary and review the fixture diff.
 
 use std::collections::BTreeMap;
@@ -68,7 +68,7 @@ fn write_inputs(dir: &Path) {
     let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0", "release");
     let old = analyze_file(&dir.join("old.elf"), &ReadOptions::default()).unwrap();
     let new = analyze_file(&dir.join("app"), &ReadOptions::default()).unwrap();
-    let base = Record::new(conditions.clone(), BASE, old.clone());
+    let base = Record::new(conditions.clone(), BASE, old.clone()).with_current_grouping_rules();
     base.write_to(&dir.join("old.json")).unwrap();
     let other = Record::new(
         Conditions::new("app", "aarch64-unknown-linux-gnu", "rustc 1.88.0", "debug"),
@@ -77,6 +77,7 @@ fn write_inputs(dir: &Path) {
     );
     other.write_to(&dir.join("other.json")).unwrap();
     Record::new(conditions.clone(), HEAD, new)
+        .with_current_grouping_rules()
         .write_to(&dir.join("new.json"))
         .unwrap();
 
@@ -167,21 +168,32 @@ fn report_cases(binary: &str, dir: &Path) -> BTreeMap<String, Value> {
 }
 
 #[test]
-fn reports_match_the_released_cli_byte_for_byte() {
+fn cli_reports_match_the_reviewed_outputs_byte_for_byte() {
     let scratch = Scratch::new();
     write_inputs(&scratch.0);
     let actual = report_cases(env!("CARGO_BIN_EXE_mono-watch"), &scratch.0);
     let expected: BTreeMap<String, Value> =
+        serde_json::from_str(include_str!("fixtures/report-0.3.json")).unwrap();
+    let released: BTreeMap<String, Value> =
         serde_json::from_str(include_str!("fixtures/report-0.2.1.json")).unwrap();
     assert_eq!(actual.len(), expected.len(), "number of report cases");
-    for (name, mut output) in actual {
-        if name.starts_with("unreadable/") {
-            let stdout = output["stdout"].as_str().unwrap();
-            output["stdout"] = stdout
-                .replace("record schema is not 1 or 2", "record schema is not 1")
-                .into();
-        }
+    for (name, output) in actual {
         assert_eq!(Some(&output), expected.get(&name), "CLI report {name}");
+        let old = &released[&name];
+        assert_eq!(old["exit"], output["exit"], "{name}");
+        if name.contains("/json/") {
+            let json = |out: &Value| -> Value {
+                serde_json::from_str(out["stdout"].as_str().unwrap()).unwrap()
+            };
+            let (before, after) = (json(old), json(&output));
+            for field in ["breakdown", "groups", "filter"] {
+                assert_eq!(before[field], after[field], "{name}: {field}");
+            }
+            assert_eq!(
+                before["base"]["text_delta"], after["base"]["text_delta"],
+                "{name}"
+            );
+        }
     }
 }
 

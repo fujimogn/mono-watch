@@ -580,15 +580,11 @@ fn main() {
         "json",
     ]);
     assert!(ok, "{stderr}");
-    assert!(
-        stderr.contains("closure keys differ in numbering"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("regenerate both records"), "{stderr}");
-    assert!(
-        serde_json::from_str::<serde_json::Value>(&stdout).is_ok(),
-        "{stdout}"
-    );
+    assert!(stderr.is_empty(), "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["base"]["grouping"], "unknown");
+    assert_eq!(report["base"]["text_delta"], 0);
+    assert!(report["changes"].is_null());
 }
 
 #[test]
@@ -701,7 +697,8 @@ fn diff_reads_a_record_from_stdin() {
         mono_watch::Conditions::new("app", "", "", ""),
         "base",
         analysis,
-    );
+    )
+    .with_current_grouping_rules();
     let mut child = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
         .args(["diff", "-", binary.to_str().unwrap(), "--format", "json"])
         .stdin(Stdio::piped())

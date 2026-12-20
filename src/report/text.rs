@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::{Agreement, Base, Condition, RenderOptions, agreement, class};
+use super::{Agreement, Base, Condition, Grouping, RenderOptions, agreement, class, grouping};
 use crate::analysis::Analysis;
 use crate::classify::{Scope, breakdown};
-use crate::compare::Comparison;
+use crate::compare::{Comparison, signed};
 use crate::record::{Conditions, Record};
 
 /// The text, or `(empty)`.
@@ -66,10 +66,10 @@ const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure 
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
     let mut out = String::new();
-    let comparison = base.comparison();
+    let comparison = base.comparison(head);
     write_heading(&mut out, &head.conditions);
-    write_base(&mut out, &head.conditions, base);
-    write_totals(&mut out, &head.analysis, comparison, options);
+    write_base(&mut out, head, base);
+    write_totals(&mut out, &head.analysis, base.text_before(), options);
     if !options.lists_all() {
         write_filter(&mut out, &head.analysis, options);
     }
@@ -102,7 +102,8 @@ fn write_heading(out: &mut String, conditions: &Conditions) {
     }
 }
 
-fn write_base(out: &mut String, conditions: &Conditions, base: Base<'_>) {
+fn write_base(out: &mut String, head: &Record, base: Base<'_>) {
+    let conditions = &head.conditions;
     let base_text = match base {
         Base::Found {
             commit: "",
@@ -115,14 +116,31 @@ fn write_base(out: &mut String, conditions: &Conditions, base: Base<'_>) {
             format!("base: unreadable ({}): {}", short(commit), error.report())
         }
         Base::NotGiven => "base: none".to_owned(),
+        Base::Measured { record, path, .. } if record.commit.is_empty() => {
+            format!(
+                "base {}",
+                path.map_or_else(
+                    || record.conditions.name.clone(),
+                    |path| path.display().to_string()
+                )
+            )
+        }
+        Base::Measured { record, .. } => format!("base {}", short(&record.commit)),
     };
     let _ = writeln!(out, "\n  {base_text}");
-    if let Base::Found {
-        conditions: base_conditions,
-        ..
-    } = base
-    {
-        match agreement(conditions, base_conditions) {
+    if let Base::Measured { record, source, .. } = base {
+        let _ = writeln!(out, "  base source: {}", source.as_str());
+        let rules = grouping(head, record);
+        if rules != Grouping::Same {
+            let _ = writeln!(
+                out,
+                "  grouping rules: {}; re-record both executables with the same mono-watch version to compare groups",
+                rules.as_str()
+            );
+        }
+    }
+    if matches!(base, Base::Found { .. } | Base::Measured { .. }) {
+        match agreement(conditions, base.conditions()) {
             Agreement::Same => {}
             Agreement::Unknown => {
                 let _ = writeln!(out, "  conditions: not known (an executable records none)");
@@ -160,15 +178,12 @@ fn write_base(out: &mut String, conditions: &Conditions, base: Base<'_>) {
 fn write_totals(
     out: &mut String,
     analysis: &Analysis,
-    comparison: Option<&Comparison>,
+    text_before: Option<u64>,
     options: &RenderOptions,
 ) {
-    let delta = comparison.map_or(String::new(), |comparison| {
-        format!(
-            " ({} B, {})",
-            signed_bytes(comparison.text_delta()),
-            percent(comparison.text_delta(), comparison.text_before)
-        )
+    let delta = text_before.map_or(String::new(), |before| {
+        let delta = signed(analysis.text_bytes) - signed(before);
+        format!(" ({} B, {})", signed_bytes(delta), percent(delta, before))
     });
     let _ = writeln!(
         out,
@@ -220,14 +235,27 @@ fn write_filter(out: &mut String, analysis: &Analysis, options: &RenderOptions) 
 
 fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOptions) {
     let top_increase = options.top_increase;
-    // A change has no crate of its own; its key gives it.
     let changes: Vec<_> = comparison
         .changes
         .iter()
         .filter(|x| {
-            options.lists_all() || is_listed(options, &x.key, &crate::group::crate_of(&x.key))
+            options.lists_all() || is_listed(options, &x.key, x.crate_name().unwrap_or("?"))
         })
         .collect();
+    for change in &changes {
+        let (Some(before), Some(after)) = (change.before_crate(), change.after_crate()) else {
+            continue;
+        };
+        if before != after {
+            let _ = writeln!(
+                out,
+                "  crate changed: {} ({} -> {})",
+                visible_name(&change.key),
+                visible_name(before),
+                visible_name(after)
+            );
+        }
+    }
     let _ = writeln!(out, "  {} increases", count_label(top_increase));
     let increases: Vec<_> = changes
         .iter()

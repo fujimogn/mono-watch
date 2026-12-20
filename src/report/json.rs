@@ -1,22 +1,22 @@
-//! The machine-readable report: `format` `mono-watch-report`, schema 1.
+//! The machine-readable report: `format` `mono-watch-report`, schema 2.
 
-use super::{Agreement, Base, Condition, RenderOptions, agreement, class, known};
+use super::{Agreement, Base, Condition, RenderOptions, agreement, class, grouping, known};
 use crate::analysis::Analysis;
 use crate::classify::breakdown;
-use crate::compare::Comparison;
+use crate::compare::{Comparison, signed};
 use crate::json::Out;
-use crate::record::{Conditions, Record};
+use crate::record::Record;
 
-const SCHEMA: u64 = 1;
+const SCHEMA: u64 = 2;
 
 /// Renders the report of one executable as JSON (one line, ending in a
 /// newline). Every group and every change is listed; `top` and
 /// `top_increase` apply only to the text report. The keys are described in
-/// `docs/reference.md`; within schema 1 keys are only ever added.
+/// `docs/reference.md`; within schema 2 keys are only ever added.
 #[must_use]
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
     let analysis = &head.analysis;
-    let comparison = base.comparison();
+    let comparison = base.comparison(head);
     let mut out = Out::with_capacity(512 + 128 * analysis.groups.len());
     out.raw("{");
     out.text("format", "mono-watch-report");
@@ -24,7 +24,7 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
 
     write_target(&mut out, head);
     write_breakdown(&mut out, analysis, options);
-    write_base(&mut out, &head.conditions, base, comparison);
+    write_base(&mut out, head, base, comparison);
     write_changes(&mut out, comparison, options);
     let shown = write_groups(&mut out, analysis, options);
     write_filter(&mut out, options, shown, analysis.groups.len());
@@ -49,6 +49,7 @@ fn write_target(out: &mut Out, head: &Record) {
         out.null("build_key");
     }
     out.nonempty_text("commit", &head.commit);
+    write_rules(out, head);
     out.text("section", &analysis.section);
     out.optional_text(
         "size_source",
@@ -71,61 +72,76 @@ fn write_breakdown(out: &mut Out, analysis: &Analysis, options: &RenderOptions) 
     out.raw("}");
 }
 
-fn write_base(
-    out: &mut Out,
-    head_conditions: &Conditions,
-    base: Base<'_>,
-    comparison: Option<&Comparison>,
-) {
+fn write_rules(out: &mut Out, record: &Record) {
+    if let Some(rules) = record.grouping_rules() {
+        out.number("grouping_rules", rules);
+    } else {
+        out.null("grouping_rules");
+    }
+}
+
+fn write_base(out: &mut Out, head: &Record, base: Base<'_>, comparison: Option<&Comparison>) {
     out.open("base", "{");
-    let (status, commit, reason) = match base {
-        Base::NotGiven => ("none", None, None),
-        Base::Missing { commit } => ("missing", Some(commit), None),
-        Base::Unreadable { commit, error } => ("unreadable", Some(commit), Some(error.report())),
-        Base::Found { commit, .. } => ("found", Some(commit), None),
+    let (status, commit, path, reason) = match base {
+        Base::NotGiven => ("none", None, None, None),
+        Base::Missing { commit } => ("missing", Some(commit), None, None),
+        Base::Unreadable { commit, error } => {
+            ("unreadable", Some(commit), None, Some(error.report()))
+        }
+        Base::Found { commit, path, .. } => ("found", Some(commit), path, None),
+        Base::Measured { record, path, .. } => ("found", Some(record.commit.as_str()), path, None),
     };
     out.text("status", status);
     out.nonempty_text("commit", commit.unwrap_or_default());
-    match base {
-        Base::Found {
-            path: Some(path), ..
-        } => out.text("path", &path.display().to_string()),
-        _ => out.null("path"),
-    }
+    out.optional_text(
+        "path",
+        path.map(|path| path.display().to_string()).as_deref(),
+    );
     out.optional_text("reason", reason.as_deref());
-    match base {
-        Base::Found { conditions, .. } => {
-            let (word, fields) = match agreement(head_conditions, conditions) {
-                Agreement::Same => ("same", Vec::new()),
-                Agreement::Differ { fields, .. } => ("differ", fields),
-                Agreement::Unknown => ("unknown", Vec::new()),
-            };
-            out.text("conditions", word);
-            out.strings(
-                "conditions_differ",
-                fields.iter().map(|field| match field {
-                    Condition::Triple => "triple",
-                    Condition::Rustc => "rustc",
-                    Condition::BuildConditions => "build_conditions",
-                }),
-            );
-        }
-        _ => {
-            out.null("conditions");
-            out.null("conditions_differ");
-        }
+
+    if let Base::Measured { record, source, .. } = base {
+        out.text("source", source.as_str());
+        out.text("grouping", grouping(head, record).as_str());
+        write_rules(out, record);
+    } else {
+        out.optional_text("source", (status == "found").then_some("unknown"));
+        out.optional_text("grouping", (status == "found").then_some("unknown"));
+        out.null("grouping_rules");
     }
-    match comparison {
-        Some(cmp) => {
-            out.number("text_bytes", cmp.text_before);
-            out.number("text_delta", cmp.text_delta());
-            out.number("unattributed_delta", cmp.unattributed_delta);
-        }
-        None => {
-            out.null("text_bytes");
-            out.null("text_delta");
-            out.null("unattributed_delta");
-        }
+
+    if status == "found" {
+        let (word, fields) = match agreement(&head.conditions, base.conditions()) {
+            Agreement::Same => ("same", Vec::new()),
+            Agreement::Differ { fields, .. } => ("differ", fields),
+            Agreement::Unknown => ("unknown", Vec::new()),
+        };
+        out.text("conditions", word);
+        out.strings(
+            "conditions_differ",
+            fields.iter().map(|field| match field {
+                Condition::Triple => "triple",
+                Condition::Rustc => "rustc",
+                Condition::BuildConditions => "build_conditions",
+            }),
+        );
+    } else {
+        out.null("conditions");
+        out.null("conditions_differ");
+    }
+    if let Some(bytes) = base.text_before() {
+        out.number("text_bytes", bytes);
+        out.number(
+            "text_delta",
+            signed(head.analysis.text_bytes) - signed(bytes),
+        );
+    } else {
+        out.null("text_bytes");
+        out.null("text_delta");
+    }
+    if let Some(comparison) = comparison {
+        out.number("unattributed_delta", comparison.unattributed_delta);
+    } else {
+        out.null("unattributed_delta");
     }
     out.raw("}");
 }
@@ -135,14 +151,16 @@ fn write_changes(out: &mut Out, comparison: Option<&Comparison>, options: &Rende
         Some(cmp) => {
             out.open("changes", "[");
             for change in &cmp.changes {
-                let crate_name = crate::group::crate_of(&change.key);
-                let class = class(&crate_name, options);
+                let crate_name = change.crate_name().unwrap_or("?");
+                let class = class(crate_name, options);
                 if !options.shows(&change.key, class) {
                     continue;
                 }
                 out.element();
                 out.text("key", &change.key);
-                out.text("crate", &crate_name);
+                out.text("crate", crate_name);
+                out.optional_text("before_crate", change.before_crate());
+                out.optional_text("after_crate", change.after_crate());
                 out.text("class", class.as_str());
                 out.text("status", change.status().as_str());
                 out.number("before_copies", change.before_copies);

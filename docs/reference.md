@@ -79,21 +79,12 @@ same function appear as `app::run::{closure#0}` and
 count together. Names that provide no ordinal, such as legacy Rust
 symbols, still appear as `{closure}`.
 
-The report and record remain schema 1. Earlier records do not retain the
-original ordinals. In a comparison, one unnumbered group can look removed
-and its numbered groups may look new, even if the executable is unchanged.
-When a comparison sees matching numbered and unnumbered names on opposite
-sides, the CLI writes a note to stderr, including with `--format json`.
-
-- With two executables, run `mono-watch diff OLD NEW` under 0.2.1 or later,
-  so both are analyzed by the same version.
-- With saved records, rerun `mono-watch track` for the base and head using
-  their original executables, commit IDs, target, rustc, build conditions
-  and cache directory. Then rerun the comparison. For standalone record
-  files, pass `--record-out` again to regenerate them.
-- If an old executable is unavailable, the old record still opens. Total
-  text bytes do not depend on closure grouping. Use a newly recorded base
-  for closure-level comparisons.
+Records written before grouping rules were recorded still open. The report
+shows their grouping as unknown and still shows the text section difference.
+To compare individual functions, use the same mono-watch version to analyze
+both executables or re-record them. If an executable is unavailable, keep
+the older record for the text section comparison. See the
+[0.3 migration guide](migrate-to-0-3.md) for the cache and JSON changes.
 
 ### Compare a change
 
@@ -265,8 +256,8 @@ option is expected.
 | exit status 2 when an input cannot be analyzed, 64 on a usage error | 1 and 2, as Cargo and clap |
 | a heading of `rustc rustc 1.x` when given the whole `rustc -V` | `rustc` once |
 
-Records written by 0.1 (schema 1) are read by 0.2 unchanged, at the same
-path in the cache.
+Records written by 0.1 or 0.2 (schema 1) can still be read from the older
+cache layout. New CLI records use schema 2 and keep the grouping rules.
 
 From Rust, the same inputs are arguments: `analyze_file` (or `analyze` and
 `analyze_pe` for bytes already read) takes the executable and `ReadOptions`,
@@ -281,7 +272,7 @@ on Windows the release profile needs line tables (see [Windows](#windows)),
 and on every system the executable must not be stripped.
 
 Some things are fixed and cannot be changed by any option: how functions are
-grouped and sized, the record format (JSON, schema 1), and that mono-watch
+grouped and sized, the record format (JSON), and that mono-watch
 only reports and never fails a build because of what it finds. If you need
 one of these to change, please open an issue describing the case.
 
@@ -292,24 +283,22 @@ for every command. Notes that the text report would show (a record that
 could not be saved) go to stderr, so stdout is always one JSON document.
 Errors are the same as with text: one line on stderr and exit status 1.
 
-The JSON lists every group and every change; `--top` and `--top-increase`
-shape only the text tables. Two cases that look alike in a table are
-different here: **no change** is `base.status` `found` with `changes` an
-empty array, and **nothing to compare with** is any other `base.status`,
-with `changes` `null`.
+The JSON lists every group and every comparable change. `--top` and
+`--top-increase` shape only the text tables. An empty `changes` array means
+the comparable groups did not change. A null `changes` means no group
+comparison was made. A baseline can still provide `base.text_delta` when
+its grouping rules are unknown or differ from the target's.
 
-The format is `mono-watch-report`, schema 1. Within schema 1 keys are only
-ever added, never removed or changed in meaning or type, so a reader should
-ignore keys it does not know. A change of meaning or type raises `schema`.
-The record JSON (what `track` saves) is a different, older format, also
-schema 1, and does not change in 0.2.
+The format is `mono-watch-report`, schema 2. A reader should tolerate
+additional keys within a schema. The record JSON written by `track` is a
+separate format. Use `--record-out` to save it for another comparison.
 
 ### Report JSON keys
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | always `mono-watch-report` |
-| `schema` | number | 1 |
+| `schema` | number | 2 |
 | `target` | object | the executable or record reported on |
 | `target.name` | string | `--name`, or the file name for `show` and `diff` |
 | `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
@@ -317,6 +306,7 @@ schema 1, and does not change in 0.2.
 | `target.build_conditions` | string or null | `--build-conditions`; null when not known |
 | `target.build_key` | string or null | the hash of the build conditions in the record path; null when not known |
 | `target.commit` | string or null | `--commit`, or the commit of a record; null for an executable |
+| `target.grouping_rules` | number or null | grouping revision, or null when unknown |
 | `target.section` | string | `.text` (ELF, PE) or `__text` (Mach-O) |
 | `target.size_source` | string or null | how function sizes were measured: `symbol-size` (ELF), `next-symbol` (Mach-O, approximate) or `pdb-length` (Windows); null for a record, which does not keep it |
 | `target.text_bytes` | number | size of the text section |
@@ -331,16 +321,21 @@ schema 1, and does not change in 0.2.
 | `base` | object | what the report is compared with |
 | `base.status` | string | `found`, `missing` (no record for the commit under the same conditions), `unreadable` (a record exists but cannot be used) or `none` (no base asked for) |
 | `base.commit` | string or null | the base commit (`diff`: the commit of the OLD record); null for `none` and for an executable |
-| `base.path` | string or null | `diff`: the path of OLD when it is an executable; null otherwise |
+| `base.path` | string or null | `diff`: the path of OLD; null when no input path was provided |
+| `base.source` | string or null | `executable`, `record` or `unknown` when found; null otherwise |
+| `base.grouping_rules` | number or null | grouping revision of the baseline, or null when unknown |
+| `base.grouping` | string or null | `same`, `differ` or `unknown` when found; null otherwise |
 | `base.reason` | string or null | why the record is `unreadable`; null otherwise |
 | `base.conditions` | string or null | `same`, `differ` (see `conditions_differ`) or `unknown` (an executable records no conditions); null unless `found` |
 | `base.conditions_differ` | array or null | the conditions that differ between the base and the target, out of `triple`, `rustc` and `build_conditions`; empty unless `conditions` is `differ`; null unless `found` |
 | `base.text_bytes` | number or null | text section size of the base; null unless `found` |
 | `base.text_delta` | number or null | `target.text_bytes` minus `base.text_bytes`; null unless `found` |
-| `base.unattributed_delta` | number or null | change of the unattributed bytes; null unless `found` |
-| `changes` | array or null | every listed group that changed, largest increase first; null unless `base.status` is `found`. Without `--scope` and `--filter`, the `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
+| `base.unattributed_delta` | number or null | change of the unattributed bytes; null when the group comparison is unavailable |
+| `changes` | array or null | every listed group that changed, largest increase first; null when the group comparison is unavailable. Without `--scope` and `--filter`, the `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
 | `changes[].key` | string | the function without type arguments |
-| `changes[].crate` | string | its crate (`std` for `core`, `alloc` and `std`) |
+| `changes[].crate` | string | current crate, or the baseline crate if the group was removed; used for `class` and filtering |
+| `changes[].before_crate` | string or null | crate recorded on the baseline side, or null for a new group |
+| `changes[].after_crate` | string or null | crate recorded on the current side, or null for a removed group |
 | `changes[].class` | string | `own`, `std` or `other`, as in `breakdown` |
 | `changes[].status` | string | `new` (no copy in the base), `removed` (no copy any more) or `changed` |
 | `changes[].before_copies` | number | copies in the base |

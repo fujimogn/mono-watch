@@ -39,4 +39,4 @@ pub use compare::{Change, ChangeStatus, Comparison, compare};
 pub use error::{Error, ErrorKind};
 pub use read::{ReadOptions, analyze, analyze_file, analyze_pe};
 pub use record::{Cache, Conditions, Lookup, Record};
-pub use report::{Base, RenderOptions, render_json, render_text};
+pub use report::{Base, BaseSource, RenderOptions, render_json, render_text};

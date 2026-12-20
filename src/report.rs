@@ -3,7 +3,7 @@
 use crate::classify::{Class, Scope, classify};
 use crate::compare::Comparison;
 use crate::error::Error;
-use crate::record::Conditions;
+use crate::record::{Conditions, Record};
 
 /// What is known about the record to compare with.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +27,58 @@ pub enum Base<'a> {
         comparison: &'a Comparison,
         conditions: Option<&'a Conditions>,
     },
+    /// A read baseline with an explicit source. Group changes require matching
+    /// known grouping rules. A baseline still provides a text-section total
+    /// when a group comparison is omitted.
+    Measured {
+        record: &'a Record,
+        source: BaseSource,
+        path: Option<&'a std::path::Path>,
+        comparison: Option<&'a Comparison>,
+    },
+}
+
+/// Where the measured baseline came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum BaseSource {
+    Executable,
+    Record,
+}
+
+impl BaseSource {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Executable => "executable",
+            Self::Record => "record",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Grouping {
+    Same,
+    Differ,
+    Unknown,
+}
+
+impl Grouping {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Differ => "differ",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+fn grouping(head: &Record, base: &Record) -> Grouping {
+    match (head.grouping_rules(), base.grouping_rules()) {
+        (Some(head), Some(base)) if head == base => Grouping::Same,
+        (Some(_), Some(_)) => Grouping::Differ,
+        _ => Grouping::Unknown,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,10 +131,33 @@ pub(crate) fn known(conditions: &Conditions) -> bool {
     !(conditions.triple.is_empty() && conditions.rustc.is_empty())
 }
 
-impl Base<'_> {
-    fn comparison(&self) -> Option<&Comparison> {
+impl<'a> Base<'a> {
+    fn comparison(self, head: &Record) -> Option<&'a Comparison> {
         match self {
             Self::Found { comparison, .. } => Some(comparison),
+            Self::Measured {
+                record, comparison, ..
+            } if grouping(head, record) == Grouping::Same => comparison,
+            _ => None,
+        }
+    }
+
+    fn conditions(self) -> Option<&'a Conditions> {
+        match self {
+            Self::Found { conditions, .. } => conditions,
+            Self::Measured {
+                record,
+                source: BaseSource::Record,
+                ..
+            } => Some(&record.conditions),
+            _ => None,
+        }
+    }
+
+    fn text_before(self) -> Option<u64> {
+        match self {
+            Self::Found { comparison, .. } => Some(comparison.text_before),
+            Self::Measured { record, .. } => Some(record.analysis.text_bytes),
             _ => None,
         }
     }
