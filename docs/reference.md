@@ -34,6 +34,30 @@ the functions that call them, and growth from them appears as
 `[inlined or unattributed]`. To count them, use `-Zprint-mono-items` on
 nightly or `cargo llvm-lines`.
 
+## Closure groups and older baselines
+
+Rust v0 symbols carry a closure ordinal. Since 0.2.1, two sites in the
+same function appear as `app::run::{closure#0}` and
+`app::run::{closure#1}`. Different type instantiations of one site still
+count together. Names that provide no ordinal, such as legacy Rust
+symbols, still appear as `{closure}`.
+
+The report and record remain schema 1. Earlier records do not retain the
+original ordinals. In a comparison, one unnumbered group can look removed
+and its numbered groups may look new, even if the executable is unchanged.
+When a comparison sees matching numbered and unnumbered names on opposite
+sides, the CLI writes a note to stderr, including with `--format json`.
+
+- With two executables, run `mono-watch diff OLD NEW` under 0.2.1 or later,
+  so both are analyzed by the same version.
+- With saved records, rerun `mono-watch track` for the base and head using
+  their original executables, commit IDs, target, rustc, build conditions
+  and cache directory. Then rerun the comparison. For standalone record
+  files, pass `--record-out` again to regenerate them.
+- If an old executable is unavailable, the old record still opens. Total
+  text bytes do not depend on closure grouping. Use a newly recorded base
+  for closure-level comparisons.
+
 ## Running it
 
 Build the executable outside any parent Cargo workspace (or give it its own
@@ -50,8 +74,8 @@ your packaging step starts from.
 
 | Exit status | When | stderr |
 | --- | --- | --- |
-| 0 | success, including `diff` across other build conditions | nothing, or `mono-watch: note: ...` lines |
-| 1 | an input cannot be read or analyzed | `mono-watch: <file or name>: <reason>`, one line |
+| 0 | success, including `diff` across other build conditions, or the stdout reader closed its pipe | nothing, or `mono-watch: note: ...` lines |
+| 1 | an input cannot be read or analyzed, or another stdout write error occurred | `mono-watch: <file or name>: <reason>` or `mono-watch: cannot write stdout: <reason>`, one line |
 | 2 | a usage error (unknown option, missing value, ...) | `mono-watch: <reason>`, then `For more information, try '--help'.` |
 
 These are the statuses Cargo and clap-based tools use. A record that cannot

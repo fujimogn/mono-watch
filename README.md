@@ -56,12 +56,13 @@ symbol, sums its bytes per group, and splits the text section into your own
 crates, other crates, `std`, and bytes that belong to no function.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-dark.svg">
-  <img alt="mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON" src="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.0/docs/assets/flow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.1/docs/assets/flow-dark.svg">
+  <img alt="mono-watch reads an ELF, Mach-O or PE executable and groups its functions by name with the type arguments removed; show prints the groups, diff and track compare them with another build or a saved record, and every command prints a text table or, with --format json, JSON" src="https://raw.githubusercontent.com/fujimogn/mono-watch/v0.2.1/docs/assets/flow-light.svg">
 </picture>
 
-`widen::<u8>` and `widen::<u32>` are two copies of `widen`, and closures
-inside them are grouped the same way. A test builds a
+`widen::<u8>` and `widen::<u32>` are two copies of `widen`, and different type instantiations of the same closure stay together.
+Distinct closure sites keep their ordinal when the symbol carries one.
+A test builds a
 [program that calls one generic function with five types](tests/fixtures/example.rs)
 with the real `rustc` and checks that all five copies land in one group.
 
@@ -71,7 +72,9 @@ Each run saves a record for its commit. With `--base`, the table shows the
 functions that grew most, new functions (`[NEW]`), removed ones (`[DEL]`),
 and growth that no function symbol explains. Records are compared only when
 the target, `rustc` and build conditions match, so a toolchain update starts
-a new series instead of showing a false change.
+a new series instead of showing a false change. If you are upgrading from
+0.2.0 or earlier, [regenerate the baseline](docs/reference.md#closure-groups-and-older-baselines)
+before comparing closure groups.
 
 ## Compare two builds, print JSON, narrow the list
 

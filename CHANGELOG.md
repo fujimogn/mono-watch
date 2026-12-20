@@ -7,6 +7,23 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.2.1]
+
+### Fixed
+
+- Preserve Rust v0 closure ordinals in group keys (#15). Distinct sites
+  now count separately, and type instantiations of a single site still
+  group together. This can change group names and counts. The public API
+  and record and report schemas are unchanged. Regenerate old baselines
+  before comparing closure groups, as described in the
+  [reference](docs/reference.md#closure-groups-and-older-baselines).
+- Exit quietly with status 0 when the stdout reader closes the pipe
+  (#14). Other stdout errors produce a diagnostic and status 1.
+
+### Changed
+
+- Update `object` to 0.41.1, with the same MSRV of Rust 1.89.
+
 ## [0.2.0] - 2026-12-19
 
 The command line and the library API change without a deprecation period;
@@ -100,7 +117,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/fujimogn/mono-watch/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/fujimogn/mono-watch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/fujimogn/mono-watch/releases/tag/v0.1.0
