@@ -359,3 +359,17 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn pdb_alias_order_does_not_change_the_selected_name() {
+    for names in [["z", "a"], ["a", "z"]] {
+        let mut symbols = BTreeMap::new();
+        keep_symbol(symbols.entry(12), u64::MAX, "A-public".into(), true);
+        for name in names {
+            keep_symbol(symbols.entry(12), 16, name.into(), true);
+        }
+        keep_symbol(symbols.entry(12), u64::MAX, "B-public".into(), true);
+        assert_eq!(symbols[&12], (16, "a".to_owned(), true));
+    }
+}

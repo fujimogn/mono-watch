@@ -158,7 +158,17 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
         return analyze(&data);
     };
     if let Some(path) = &options.pdb {
-        return analyze_pe(&data, &read(path)?).map_err(|error| error.with_path(path));
+        let pdb = std::fs::read(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Error::new(
+                    ErrorKind::Pdb,
+                    format!("cannot find the PDB {}", path.display()),
+                )
+            } else {
+                Error::io("read", path, error)
+            }
+        })?;
+        return analyze_pe(&data, &pdb).map_err(|error| error.with_path(path));
     }
     let mut failure = None;
     for path in pdb_candidates(&named, binary) {
