@@ -86,6 +86,23 @@ fn usage_errors_exit_2_and_point_to_help() {
 }
 
 #[test]
+fn command_errors_preserve_the_order_of_argument_checks() {
+    refused(
+        &["track", "app", "extra", "--top", "bad"],
+        "track takes <FILE> (2 given)",
+    );
+    refused(
+        &["diff", "-", "-", "--top", "bad"],
+        "diff can read only one record from stdin",
+    );
+    refused(&["track", "app", "--top", "bad"], "not a number: bad");
+    refused(
+        &["track", "app", "--name=", "--top", "bad"],
+        "--name must not be empty",
+    );
+}
+
+#[test]
 fn an_input_that_cannot_be_read_exits_1_with_one_line() {
     let dir = std::env::temp_dir().join(format!("mono-watch-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

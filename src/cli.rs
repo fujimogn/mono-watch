@@ -136,27 +136,26 @@ pub struct UsageError {
     pub reason: String,
 }
 
-/// One option: its long name without `--`, an optional short form, and
-/// whether it takes a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueKind {
+    Switch,
+    Text,
+    NonemptyText,
+    Path,
+}
+
+/// One option and the kind of value it accepts.
 struct Opt {
     long: &'static str,
     short: Option<&'static str>,
-    valued: bool,
+    kind: ValueKind,
 }
 
-const fn valued(long: &'static str) -> Opt {
+const fn option(long: &'static str, kind: ValueKind) -> Opt {
     Opt {
         long,
         short: None,
-        valued: true,
-    }
-}
-
-const fn switch(long: &'static str) -> Opt {
-    Opt {
-        long,
-        short: None,
-        valued: false,
+        kind,
     }
 }
 
@@ -165,38 +164,41 @@ const DISPLAY: [Opt; 7] = [
     Opt {
         long: "top",
         short: Some("-n"),
-        valued: true,
+        kind: ValueKind::Text,
     },
-    valued("top-increase"),
-    valued("own-crates"),
-    valued("std-crates"),
-    valued("scope"),
-    valued("filter"),
-    valued("format"),
+    option("top-increase", ValueKind::Text),
+    option("own-crates", ValueKind::Text),
+    option("std-crates", ValueKind::Text),
+    option("scope", ValueKind::Text),
+    option("filter", ValueKind::Text),
+    option("format", ValueKind::Text),
 ];
 /// `--help` and `--version` count only where an option is expected.
 const HELP: [&str; 4] = ["--help", "-h", "--version", "-V"];
 
-const SHOW: [Opt; 1] = [valued("pdb")];
-const DIFF: [Opt; 2] = [valued("pdb-old"), valued("pdb-new")];
+const SHOW: [Opt; 1] = [option("pdb", ValueKind::Path)];
+const DIFF: [Opt; 2] = [
+    option("pdb-old", ValueKind::Path),
+    option("pdb-new", ValueKind::Path),
+];
 const TRACK: [Opt; 10] = [
-    valued("name"),
-    valued("triple"),
-    valued("rustc"),
-    valued("build-conditions"),
-    valued("commit"),
-    valued("cache-dir"),
-    valued("base"),
-    switch("no-record"),
-    valued("record-out"),
-    valued("pdb"),
+    option("name", ValueKind::NonemptyText),
+    option("triple", ValueKind::Text),
+    option("rustc", ValueKind::Text),
+    option("build-conditions", ValueKind::Text),
+    option("commit", ValueKind::NonemptyText),
+    option("cache-dir", ValueKind::Path),
+    option("base", ValueKind::NonemptyText),
+    option("no-record", ValueKind::Switch),
+    option("record-out", ValueKind::Path),
+    option("pdb", ValueKind::Path),
 ];
 
-/// The arguments of one command after reading: positional values in order,
-/// and option values by long name (empty for a switch).
+/// Parsed option values stay in native form until positional checks pass.
 struct Parsed {
     positional: Vec<OsString>,
-    values: BTreeMap<&'static str, OsString>,
+    text: BTreeMap<&'static str, OsString>,
+    paths: BTreeMap<&'static str, PathBuf>,
 }
 
 /// What [`read`] found.
@@ -206,107 +208,156 @@ enum Read {
     Version,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Show,
+    Diff,
+    Track,
+}
+
+const COMMAND_LIST: &str = "show, diff or track";
+
+impl Command {
+    fn named(name: &str) -> Result<Self, UsageError> {
+        match name {
+            "show" => Ok(Self::Show),
+            "diff" => Ok(Self::Diff),
+            "track" => Ok(Self::Track),
+            other => Err(usage_error(format!(
+                "unknown command {other} (expected {COMMAND_LIST})"
+            ))),
+        }
+    }
+
+    fn options(self) -> &'static [Opt] {
+        match self {
+            Self::Show => &SHOW,
+            Self::Diff => &DIFF,
+            Self::Track => &TRACK,
+        }
+    }
+
+    fn usage(self) -> &'static str {
+        match self {
+            Self::Show => SHOW_USAGE,
+            Self::Diff => DIFF_USAGE,
+            Self::Track => TRACK_USAGE,
+        }
+    }
+
+    fn files(self) -> (usize, &'static str) {
+        match self {
+            Self::Show | Self::Track => (1, "<FILE>"),
+            Self::Diff => (2, "<OLD> <NEW>"),
+        }
+    }
+}
+
+fn usage_error(reason: String) -> UsageError {
+    UsageError { reason }
+}
+
 /// Reads the whole command line (without the program name).
 pub fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Request, UsageError> {
-    let usage_error = |reason: String| UsageError { reason };
-    let Some(command) = raw.next() else {
+    let Some(name) = raw.next() else {
         return Err(usage_error("no command given".to_owned()));
     };
-    let command = command.to_string_lossy();
-    let (options, usage, positional): (&[Opt], &'static str, &[&str]) = match command.as_ref() {
+    let name = name.to_string_lossy();
+    let command = match name.as_ref() {
         "--help" | "-h" => return Ok(Request::Help(USAGE)),
         "help" => {
-            return match raw.next().as_deref().map(OsStr::to_string_lossy).as_deref() {
-                None => Ok(Request::Help(USAGE)),
-                Some("show") => Ok(Request::Help(SHOW_USAGE)),
-                Some("diff") => Ok(Request::Help(DIFF_USAGE)),
-                Some("track") => Ok(Request::Help(TRACK_USAGE)),
-                Some(other) => Err(usage_error(format!(
-                    "unknown command {other} (expected show, diff or track)"
-                ))),
-            };
+            let usage = raw.next().map_or(Ok(USAGE), |name| {
+                Command::named(&name.to_string_lossy()).map(Command::usage)
+            })?;
+            return Ok(Request::Help(usage));
         }
         "--version" | "-V" => return Ok(Request::Version),
-        "show" => (&SHOW, SHOW_USAGE, &["<FILE>"][..]),
-        "diff" => (&DIFF, DIFF_USAGE, &["<OLD>", "<NEW>"][..]),
-        "track" => (&TRACK, TRACK_USAGE, &["<FILE>"][..]),
         other if other.starts_with('-') => {
             return Err(usage_error(format!(
-                "expected a command (show, diff or track), not {other}; the 0.1 options moved to `mono-watch track <FILE>`"
+                "expected a command ({COMMAND_LIST}), not {other}; the 0.1 options moved to `mono-watch track <FILE>`"
             )));
         }
-        other => {
-            return Err(usage_error(format!(
-                "unknown command {other} (expected show, diff or track)"
-            )));
-        }
+        _ => Command::named(&name)?,
     };
-    let fail = |reason: String| UsageError { reason };
-    let mut parsed = match read(raw, options).map_err(fail)? {
+    let parsed = match read(raw, command.options()).map_err(usage_error)? {
         Read::Parsed(parsed) => parsed,
-        Read::Help => return Ok(Request::Help(usage)),
+        Read::Help => return Ok(Request::Help(command.usage())),
         Read::Version => return Ok(Request::Version),
     };
-    if parsed.positional.len() != positional.len() {
-        return Err(fail(format!(
-            "{command} takes {} ({} given)",
-            positional.join(" "),
+    let (count, files) = command.files();
+    if parsed.positional.len() != count {
+        return Err(usage_error(format!(
+            "{name} takes {files} ({} given)",
             parsed.positional.len()
         )));
     }
-    if command == "diff" && parsed.positional.iter().all(|path| path == "-") {
-        return Err(fail("diff can read only one record from stdin".to_owned()));
+    if command == Command::Diff && parsed.positional.iter().all(|path| path == "-") {
+        return Err(usage_error(
+            "diff can read only one record from stdin".to_owned(),
+        ));
     }
-    let mut path = |key| parsed.values.remove(key).map(PathBuf::from);
-    let (pdb, pdb_old, pdb_new) = (path("pdb"), path("pdb-old"), path("pdb-new"));
-    let (cache_dir, record_out) = (path("cache-dir"), path("record-out"));
+    build_request(command, parsed)
+}
+
+fn build_request(command: Command, parsed: Parsed) -> Result<Request, UsageError> {
     let mut files = parsed.positional.into_iter().map(PathBuf::from);
-    let mut file = || files.next().expect("counted above");
+    let first = files.next().expect("file count checked");
     let mut values = parsed
-        .values
+        .text
         .into_iter()
         .map(|(key, value)| {
             value
                 .into_string()
                 .map(|value| (key, value))
-                .map_err(|_| fail(format!("--{key} must be valid UTF-8")))
+                .map_err(|_| usage_error(format!("--{key} must be valid UTF-8")))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let display = display(&mut values).map_err(fail)?;
-    let mut take = |key: &str| values.remove(key);
-    Ok(match command.as_ref() {
-        "show" => Request::Show(Show {
-            file: file(),
-            pdb,
+    let display = display(&mut values).map_err(usage_error)?;
+    let mut paths = parsed.paths;
+    match command {
+        Command::Show => Ok(Request::Show(Show {
+            file: first,
+            pdb: paths.remove("pdb"),
             display,
-        }),
-        "diff" => Request::Diff(Diff {
-            old: file(),
-            new: file(),
-            pdb_old,
-            pdb_new,
+        })),
+        Command::Diff => Ok(Request::Diff(Diff {
+            old: first,
+            new: files.next().expect("file count checked"),
+            pdb_old: paths.remove("pdb-old"),
+            pdb_new: paths.remove("pdb-new"),
             display,
-        }),
-        _ => {
-            let required = |value: Option<String>, key: &str| {
-                value.ok_or_else(|| fail(format!("--{key} is required")))
-            };
-            Request::Track(Box::new(Track {
-                file: file(),
-                name: required(take("name"), "name")?,
-                triple: required(take("triple"), "triple")?,
-                rustc: required(take("rustc"), "rustc")?,
-                build_conditions: required(take("build-conditions"), "build-conditions")?,
-                commit: required(take("commit"), "commit")?,
-                cache_dir: cache_dir.ok_or_else(|| fail("--cache-dir is required".to_owned()))?,
-                base: take("base"),
-                record: take("no-record").is_none(),
-                record_out,
-                pdb,
-                display,
-            }))
-        }
-    })
+        })),
+        Command::Track => build_track(first, values, paths, display),
+    }
+}
+
+fn build_track(
+    file: PathBuf,
+    mut values: BTreeMap<&'static str, String>,
+    mut paths: BTreeMap<&'static str, PathBuf>,
+    display: Display,
+) -> Result<Request, UsageError> {
+    let mut required = |name| {
+        values
+            .remove(name)
+            .ok_or_else(|| usage_error(format!("--{name} is required")))
+    };
+    Ok(Request::Track(Box::new(Track {
+        file,
+        name: required("name")?,
+        triple: required("triple")?,
+        rustc: required("rustc")?,
+        build_conditions: required("build-conditions")?,
+        commit: required("commit")?,
+        cache_dir: paths
+            .remove("cache-dir")
+            .ok_or_else(|| usage_error("--cache-dir is required".to_owned()))?,
+        base: values.remove("base"),
+        record: values.remove("no-record").is_none(),
+        record_out: paths.remove("record-out"),
+        pdb: paths.remove("pdb"),
+        display,
+    })))
 }
 
 /// Takes the options every command has out of `values`.
@@ -377,7 +428,8 @@ fn read(mut raw: impl Iterator<Item = OsString>, options: &[Opt]) -> Result<Read
     };
     let mut parsed = Parsed {
         positional: Vec::new(),
-        values: BTreeMap::new(),
+        text: BTreeMap::new(),
+        paths: BTreeMap::new(),
     };
     let mut only_positional = false;
     while let Some(arg) = raw.next() {
@@ -408,7 +460,7 @@ fn read(mut raw: impl Iterator<Item = OsString>, options: &[Opt]) -> Result<Read
             .and_then(find)
             .ok_or_else(|| format!("unknown option {}", String::from_utf8_lossy(name)))?;
         let flag = format!("--{}", opt.long);
-        let value = if opt.valued {
+        let value = if opt.kind != ValueKind::Switch {
             match inline {
                 Some(at) => inline_value(&arg, at),
                 None => {
@@ -427,10 +479,18 @@ fn read(mut raw: impl Iterator<Item = OsString>, options: &[Opt]) -> Result<Read
         } else {
             OsString::new()
         };
-        if matches!(opt.long, "name" | "commit" | "base") && value.is_empty() {
+        if opt.kind == ValueKind::NonemptyText && value.is_empty() {
             return Err(format!("{flag} must not be empty"));
         }
-        if parsed.values.insert(opt.long, value).is_some() {
+        let seen = if opt.kind == ValueKind::Path {
+            parsed
+                .paths
+                .insert(opt.long, PathBuf::from(value))
+                .is_some()
+        } else {
+            parsed.text.insert(opt.long, value).is_some()
+        };
+        if seen {
             return Err(format!("{flag} is given twice"));
         }
     }
