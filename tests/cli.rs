@@ -180,7 +180,7 @@ fn another_stdout_write_error_is_reported_as_failure() {
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn non_utf8_paths_reach_file_analysis_instead_of_panicking() {
     use std::os::unix::ffi::OsStrExt as _;
@@ -227,4 +227,23 @@ fn track_rejects_empty_record_identity_arguments() {
             &format!("--{rejected} must not be empty"),
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_non_utf8_path_is_an_input_error() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("missing-non-utf8");
+    let missing = dir.join(std::ffi::OsStr::from_bytes(b"missing-\xff"));
+    let output = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+        .arg("show")
+        .arg(missing)
+        .output()
+        .expect("run with a non-UTF-8 path argument");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("mono-watch: "), "{stderr}");
+    assert!(stderr.contains("cannot read"), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
