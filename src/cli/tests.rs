@@ -136,6 +136,19 @@ fn a_value_that_is_an_option_name_or_a_repeat_is_refused() {
         "--top is given twice"
     );
     assert_eq!(refused(&["show", "a", "-n", "x"]), "not a number: x");
+    assert_eq!(
+        refused(&["show", "a", "--crate-attribution", "other"]),
+        "--crate-attribution is type or trait, not other"
+    );
+    assert_eq!(
+        refused(&[
+            "show",
+            "a",
+            "--crate-attribution=type",
+            "--crate-attribution=trait"
+        ]),
+        "--crate-attribution is given twice"
+    );
     let mut twice = TRACK.to_vec();
     twice.extend(["--no-record", "--no-record"]);
     assert_eq!(refused(&twice), "--no-record is given twice");

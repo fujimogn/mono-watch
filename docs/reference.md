@@ -215,8 +215,17 @@ built otherwise is `base: missing`.
 | `--scope <own,std,other>` | all three | which classes of crate the tables and the JSON list |
 | `--filter <regex>` | none | list only functions whose name (the group key, such as `app::describe`) matches this regular expression ([`regex-lite` syntax](https://docs.rs/regex-lite/0.1/regex_lite/#syntax), the `regex` syntax with `\w`, `\d`, `\s` and case folding ASCII only; literals and `.` match any character; unanchored, so use `^app::` for a prefix) |
 | `--format <format>` | `text` | `text` for the table, `json` for the [report JSON](#report-json) |
+| `--crate-attribution <mode>` | `type` | attribution by type or trait |
 | `--help`, `-h` | | print the usage of the command and exit 0 |
 | `--version`, `-V` | | print `mono-watch <version>` and exit 0 |
+
+The default uses the crate already associated with the group. In trait mode,
+a qualified name such as `<core::marker::PhantomData as serde_core::de::DeserializeSeed>::deserialize`
+is attributed to `serde_core`, the crate that defines the trait. The trait
+view preserves the recorded crate for ordinary paths and displays unknown
+crates as `?` (class `other`). The selected view drives the crate breakdown,
+scope and change rows. The filter still matches the function key. Saved
+records use the original attribution in both modes.
 
 ### `show` and `diff`
 
@@ -300,12 +309,17 @@ are never removed or changed in meaning or type. Readers should tolerate
 additional keys. The record JSON written by `track` is a
 separate format. Use `--record-out` to save it for another comparison.
 
+An explicit `--crate-attribution` adds the string `crate_attribution`.
+The fields below describe the selected view. Omitting the flag leaves the
+field absent. Explicit `type` changes only the presence of the field.
+
 ### Report JSON keys
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | always `mono-watch-report` |
 | `schema` | number | 2 |
+| `crate_attribution` | string, optional | `type` or `trait` when explicitly selected |
 | `target` | object | the executable or record reported on |
 | `target.name` | string | `--name`, or the file name for `show` and `diff` |
 | `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
@@ -341,8 +355,8 @@ separate format. Use `--record-out` to save it for another comparison.
 | `changes` | array or null | every listed group that changed, largest increase first; null when the group comparison is unavailable. Without `--scope` and `--filter`, the `delta`s plus `base.unattributed_delta` add up to `base.text_delta` |
 | `changes[].key` | string | the function without type arguments |
 | `changes[].crate` | string | current crate, or the baseline crate if the group was removed; used for `class` and filtering |
-| `changes[].before_crate` | string or null | crate recorded on the baseline side, or null for a new group |
-| `changes[].after_crate` | string or null | crate recorded on the current side, or null for a removed group |
+| `changes[].before_crate` | string or null | baseline crate in the selected view, or null for a new group |
+| `changes[].after_crate` | string or null | current crate in the selected view, or null for a removed group |
 | `changes[].class` | string | `own`, `std` or `other`, as in `breakdown` |
 | `changes[].status` | string | `new` (no copy in the base), `removed` (no copy any more) or `changed` |
 | `changes[].before_copies` | number | copies in the base |

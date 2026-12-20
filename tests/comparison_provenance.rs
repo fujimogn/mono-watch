@@ -62,6 +62,19 @@ fn earlier_records_keep_the_text_total_without_claiming_group_changes() {
     assert_eq!(json["base"]["grouping"], "unknown");
     assert_eq!(json["base"]["text_delta"], 16);
     assert!(json["changes"].is_null(), "{json}");
+    let trait_view = report(
+        &dir,
+        &[
+            "diff",
+            "old.json",
+            "new.json",
+            "--format",
+            "json",
+            "--crate-attribution=trait",
+        ],
+    );
+    assert_eq!(trait_view["base"], json["base"]);
+    assert!(trait_view["changes"].is_null());
 
     let mut previous_rules: Value =
         serde_json::from_slice(&fs::read(dir.join("new.json")).unwrap()).unwrap();
@@ -195,4 +208,237 @@ fn closure_note_explains_why_legacy_and_numbered_keys_can_differ() {
         "{message}"
     );
     assert!(message.contains("comparable symbol names"), "{message}");
+}
+
+#[test]
+fn explicit_attribution_labels_the_existing_report_schema() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("attribution-mode");
+    for (commit, filename) in [("base", "base.json"), ("head", "head.json")] {
+        record(&dir, "app", commit, 32)
+            .write_to(&dir.join(filename))
+            .unwrap();
+    }
+
+    let args = ["diff", "base.json", "head.json", "--format", "json"];
+    let default = report(&dir, &args);
+    assert!(
+        !default
+            .as_object()
+            .unwrap()
+            .contains_key("crate_attribution")
+    );
+    for mode in ["type", "trait"] {
+        let mut json = report(&dir, &[&args[..], &["--crate-attribution", mode]].concat());
+        assert_eq!(
+            json.as_object_mut()
+                .unwrap()
+                .remove("crate_attribution")
+                .unwrap(),
+            mode
+        );
+        assert!(
+            json.as_object()
+                .unwrap()
+                .keys()
+                .eq(default.as_object().unwrap().keys())
+        );
+        if mode == "type" {
+            assert_eq!(json, default);
+        }
+
+        let text = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+            .current_dir(&dir)
+            .args([
+                "diff",
+                "base.json",
+                "head.json",
+                "--crate-attribution",
+                mode,
+            ])
+            .output()
+            .unwrap();
+        assert!(text.status.success(), "{text:?}");
+        assert!(
+            String::from_utf8(text.stdout)
+                .unwrap()
+                .contains(&format!("crate attribution: {mode}"))
+        );
+    }
+}
+
+#[test]
+fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trait-attribution");
+    let serde_key = "<core::marker::PhantomData as serde_core::de::DeserializeSeed>::deserialize";
+    let nested_key = "<<app::Type as inner::Trait>::Result as core::fmt::Display>::fmt";
+    let unknown_key = "<app::Type as Trait>::run";
+    let removed_key = "<app::Type as serde_core::other::Trait>::removed";
+    let same_key = "<app::Type as serde_core::other::Trait>::same";
+    for (commit, owner, rows) in [
+        (
+            "base",
+            "old_owner",
+            [(serde_key, 12), (removed_key, 8), (same_key, 4)].as_slice(),
+        ),
+        (
+            "head",
+            "new_owner",
+            [
+                (serde_key, 24),
+                (nested_key, 16),
+                (unknown_key, 8),
+                ("app::inherent", 4),
+                ("main", 4),
+                (same_key, 4),
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let mut measured = record(&dir, owner, commit, 128);
+        let template = measured.analysis.groups[0].clone();
+        measured.analysis.groups = rows
+            .iter()
+            .map(|&(key, bytes)| {
+                let mut group = template.clone();
+                group.key = key.into();
+                group.bytes = bytes;
+                group
+            })
+            .collect();
+        measured.analysis.counted_bytes = rows.iter().map(|(_, bytes)| bytes).sum();
+        measured
+            .write_to(&dir.join(format!("{commit}.json")))
+            .unwrap();
+    }
+
+    let flags = [
+        "diff",
+        "base.json",
+        "head.json",
+        "--format",
+        "json",
+        "--crate-attribution",
+        "trait",
+        "--own-crates",
+        "serde_core,?",
+    ];
+    let json = report(&dir, &flags);
+    let groups = json["groups"].as_array().unwrap();
+    for (key, name, class) in [
+        (serde_key, "serde_core", "own"),
+        (nested_key, "std", "std"),
+        (unknown_key, "?", "other"),
+        ("app::inherent", "new_owner", "other"),
+        ("main", "?", "other"),
+    ] {
+        let group = groups.iter().find(|group| group["key"] == key).unwrap();
+        assert_eq!(group["crate"], name, "{group}");
+        assert_eq!(group["class"], class, "{group}");
+    }
+    assert_eq!(json["breakdown"]["own"], 28);
+    assert_eq!(json["breakdown"]["std"], 16);
+
+    let json = report(&dir, &[&flags[..], &["--scope", "own"]].concat());
+    let changes = json["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    let grown = changes
+        .iter()
+        .find(|change| change["key"] == serde_key)
+        .unwrap();
+    assert_eq!(grown["before_crate"], "serde_core");
+    assert_eq!(grown["after_crate"], "serde_core");
+    assert_eq!(grown["delta"], 12);
+    let removed = changes
+        .iter()
+        .find(|change| change["key"] == removed_key)
+        .unwrap();
+    assert_eq!(removed["crate"], "serde_core");
+    assert!(removed["after_crate"].is_null());
+    assert_eq!(json["filter"]["shown"], 2);
+    let text = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+        .current_dir(&dir)
+        .args([
+            "diff",
+            "base.json",
+            "head.json",
+            "--crate-attribution",
+            "trait",
+            "--top-increase",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("[crate: serde_core]"), "{text}");
+    assert!(text.contains("[crate: ?]"), "{text}");
+}
+
+#[test]
+fn trait_attribution_in_track_leaves_the_record_and_cache_unchanged() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("track-trait-attribution");
+    fs::create_dir_all(&dir).unwrap();
+    let key = b"<core::marker::PhantomData as serde_core::de::DeserializeSeed>::deserialize";
+    fs::write(
+        dir.join("app"),
+        fixture::elf(32, &[(key, 0, 12, true, true)]),
+    )
+    .unwrap();
+
+    let args = [
+        "track",
+        "app",
+        "--name",
+        "app",
+        "--triple",
+        "target",
+        "--rustc",
+        "rustc",
+        "--build-conditions",
+        "",
+        "--commit",
+        "head",
+        "--cache-dir",
+        "cache",
+        "--format",
+        "json",
+    ];
+    let default = report(
+        &dir,
+        &[&args[..], &["--record-out", "default.json"]].concat(),
+    );
+    let trait_report = report(
+        &dir,
+        &[
+            &args[..],
+            &["--record-out", "trait.json", "--crate-attribution=trait"],
+        ]
+        .concat(),
+    );
+    assert_eq!(default["groups"][0]["crate"], "std");
+    assert_eq!(trait_report["groups"][0]["crate"], "serde_core");
+    let default_record = fs::read(dir.join("default.json")).unwrap();
+    assert_eq!(default_record, fs::read(dir.join("trait.json")).unwrap());
+    let stored = Record::from_json_str(std::str::from_utf8(&default_record).unwrap()).unwrap();
+    let reference_cache = dir.join("reference-cache");
+    let reference_path = mono_watch::Cache::new(&reference_cache)
+        .store(&stored)
+        .unwrap();
+    let cached_path = dir
+        .join("cache")
+        .join(reference_path.strip_prefix(reference_cache).unwrap());
+    assert_eq!(default_record, fs::read(cached_path).unwrap());
+
+    let shown = report(
+        &dir,
+        &[
+            "show",
+            "app",
+            "--format",
+            "json",
+            "--crate-attribution",
+            "trait",
+        ],
+    );
+    assert_eq!(shown["groups"], trait_report["groups"]);
 }

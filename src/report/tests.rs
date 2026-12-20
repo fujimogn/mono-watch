@@ -333,18 +333,12 @@ fn json_keys_match_the_reference_table() {
     let base = record("c", 1_000, &[("a::f", 2, 600)]);
     let head = record("c", 1_200, &[("a::f", 3, 900)]);
     let comparison = compare(&base.analysis, &head.analysis);
-    let value = json(
-        &head,
-        Base::Found {
-            commit: "feedfacecafe",
-            path: None,
-            comparison: &comparison,
-            conditions: Some(&head.conditions),
-        },
-        &RenderOptions::default(),
-    );
-    let mut actual = std::collections::BTreeSet::new();
-    paths(&value, "", &mut actual);
+    let base = Base::Found {
+        commit: "feedfacecafe",
+        path: None,
+        comparison: &comparison,
+        conditions: Some(&head.conditions),
+    };
     let reference = include_str!("../../docs/reference.md");
     let section = reference
         .split("### Report JSON keys")
@@ -360,7 +354,24 @@ fn json_keys_match_the_reference_table() {
                 .map(|(key, _)| key.to_owned())
         })
         .collect();
-    assert_eq!(actual, documented);
+    for mode in [
+        None,
+        Some(super::CrateAttribution::Type),
+        Some(super::CrateAttribution::Trait),
+    ] {
+        let mut options = RenderOptions::default();
+        options.crate_attribution = mode;
+        let value = json(&head, base, &options);
+        let mut actual = std::collections::BTreeSet::new();
+        paths(&value, "", &mut actual);
+        if mode.is_none() {
+            assert!(
+                actual.insert("crate_attribution".to_owned()),
+                "default report must omit the mode"
+            );
+        }
+        assert_eq!(actual, documented);
+    }
 }
 
 /// A package name (`my-app`) finds the crate (`my_app`) from the library as

@@ -65,18 +65,51 @@ const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure 
 /// Renders the human report of one executable.
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
+    let own_given = !options.own_crates.is_empty();
+    super::render_in_attribution_view(
+        &head.analysis,
+        base.comparison(),
+        options,
+        |analysis, comparison, options| {
+            write_report(head, base, analysis, comparison, options, own_given)
+        },
+    )
+}
+
+fn write_report(
+    head: &Record,
+    base: Base<'_>,
+    analysis: &Analysis,
+    comparison: Option<&Comparison>,
+    options: &RenderOptions,
+    own_given: bool,
+) -> String {
     let mut out = String::new();
-    let comparison = base.comparison();
     write_heading(&mut out, &head.conditions);
+    if let Some(mode) = options.crate_attribution {
+        let unknown = if mode == super::CrateAttribution::Trait {
+            " (? = unknown)"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "  crate attribution: {}{unknown}", mode.as_str());
+    }
     write_base(&mut out, head, base);
-    write_totals(&mut out, &head.analysis, base.text_before(), options);
+    write_totals(&mut out, analysis, base.text_before(), options, own_given);
     if !options.lists_all() {
-        write_filter(&mut out, &head.analysis, options);
+        write_filter(&mut out, analysis, options);
     }
-    if let Some(comparison) = comparison {
-        write_increases(&mut out, comparison, options);
+    if options.crate_attribution == Some(super::CrateAttribution::Trait) {
+        if let Some(comparison) = comparison {
+            write_increases::<true>(&mut out, comparison, options);
+        }
+        write_duplicates::<true>(&mut out, analysis, options);
+    } else {
+        if let Some(comparison) = comparison {
+            write_increases::<false>(&mut out, comparison, options);
+        }
+        write_duplicates::<false>(&mut out, analysis, options);
     }
-    write_duplicates(&mut out, &head.analysis, options);
     let _ = writeln!(out, "{SIZE_NOTE}");
     out
 }
@@ -180,6 +213,7 @@ fn write_totals(
     analysis: &Analysis,
     text_before: Option<u64>,
     options: &RenderOptions,
+    own_given: bool,
 ) {
     let delta = text_before.map_or(String::new(), |before| {
         let delta = signed(analysis.text_bytes) - signed(before);
@@ -194,7 +228,7 @@ fn write_totals(
         ratio(analysis.counted_bytes, analysis.text_bytes)
     );
     let split = breakdown(analysis, &options.own_crates, &options.std_crates);
-    let own = if options.own_crates.is_empty() {
+    let own = if !own_given {
         "own (not given, counted as other)".to_owned()
     } else {
         format!("own {} B", bytes(split.own))
@@ -233,7 +267,11 @@ fn write_filter(out: &mut String, analysis: &Analysis, options: &RenderOptions) 
     );
 }
 
-fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOptions) {
+fn write_increases<const SHOW_CRATE: bool>(
+    out: &mut String,
+    comparison: &Comparison,
+    options: &RenderOptions,
+) {
     let top_increase = options.top_increase;
     let changes: Vec<_> = comparison
         .changes
@@ -275,7 +313,7 @@ fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOp
         } else {
             ""
         };
-        let _ = writeln!(
+        let _ = write!(
             out,
             "    {:>BYTES_COLUMN$} B  {:>CHANGE_PERCENT_COLUMN$}  {}  copies {}→{}{mark}",
             signed_bytes(change.delta()),
@@ -284,6 +322,14 @@ fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOp
             change.before_copies,
             change.after_copies
         );
+        if SHOW_CRATE {
+            let _ = write!(
+                out,
+                "  [crate: {}]",
+                visible_name(change.crate_name().unwrap_or("?"))
+            );
+        }
+        out.push('\n');
     }
     let removed = changes.iter().filter(|x| x.after_copies == 0).count();
     if removed > 0 {
@@ -297,7 +343,11 @@ fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOp
     );
 }
 
-fn write_duplicates(out: &mut String, analysis: &Analysis, options: &RenderOptions) {
+fn write_duplicates<const SHOW_CRATE: bool>(
+    out: &mut String,
+    analysis: &Analysis,
+    options: &RenderOptions,
+) {
     let top = options.top;
     let _ = writeln!(
         out,
@@ -314,7 +364,7 @@ fn write_duplicates(out: &mut String, analysis: &Analysis, options: &RenderOptio
         .iter()
         .filter(|g| g.copies > 1 && is_listed(options, &g.key, &g.crate_name));
     for group in duplicated.take(rows(top)) {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "    {:>BYTES_COLUMN$}  {:>COPIES_COLUMN$}  {:>SHARE_NUMBER_COLUMN$.1}%  {}",
             bytes(group.bytes),
@@ -322,6 +372,10 @@ fn write_duplicates(out: &mut String, analysis: &Analysis, options: &RenderOptio
             ratio(group.bytes, analysis.text_bytes),
             visible_name(&group.key)
         );
+        if SHOW_CRATE {
+            let _ = write!(out, "  [crate: {}]", visible_name(&group.crate_name));
+        }
+        out.push('\n');
     }
 }
 

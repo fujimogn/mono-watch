@@ -1,5 +1,6 @@
 //! The report of one executable: a table for people, JSON for programs.
 
+use crate::analysis::Analysis;
 use crate::classify::{Class, Scope, classify};
 use crate::compare::{Comparison, compare};
 use crate::error::Error;
@@ -186,6 +187,25 @@ impl<'a> Base<'a> {
     }
 }
 
+/// How crates are attributed in a report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum CrateAttribution {
+    /// Use the crate already associated with each group.
+    Type,
+    /// Use the defining crate of a qualified method's trait when known.
+    Trait,
+}
+
+impl CrateAttribution {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Trait => "trait",
+        }
+    }
+}
+
 /// What the report shows. Build it from `RenderOptions::default()` and set
 /// the fields you need; new fields come with a default.
 #[derive(Clone, Debug)]
@@ -205,6 +225,9 @@ pub struct RenderOptions {
     /// Which classes of crate the tables and the JSON list. The totals
     /// (text section, breakdown) always count everything.
     pub scope: Scope,
+    /// An explicitly selected attribution mode. By default, use the
+    /// recorded crates and omit the mode from the report.
+    pub crate_attribution: Option<CrateAttribution>,
     filter: Option<regex_lite::Regex>,
 }
 
@@ -216,6 +239,7 @@ impl Default for RenderOptions {
             own_crates: Vec::new(),
             std_crates: Vec::new(),
             scope: Scope::default(),
+            crate_attribution: None,
             filter: None,
         }
     }
@@ -258,6 +282,43 @@ impl RenderOptions {
     fn shows(&self, key: &str, class: Class) -> bool {
         self.scope.contains(class) && self.filter.as_ref().is_none_or(|f| f.is_match(key))
     }
+}
+
+fn render_in_attribution_view(
+    analysis: &Analysis,
+    comparison: Option<&Comparison>,
+    options: &RenderOptions,
+    render: impl FnOnce(&Analysis, Option<&Comparison>, &RenderOptions) -> String,
+) -> String {
+    if options.crate_attribution == Some(CrateAttribution::Trait) {
+        render_trait_view(analysis, comparison, options, render)
+    } else {
+        render(analysis, comparison, options)
+    }
+}
+
+/// Project stored results only for the opt-in view. Both renderers use the
+/// projected names for their totals, classification, filtering and changes.
+#[cold]
+fn render_trait_view(
+    analysis: &Analysis,
+    comparison: Option<&Comparison>,
+    options: &RenderOptions,
+    render: impl FnOnce(&Analysis, Option<&Comparison>, &RenderOptions) -> String,
+) -> String {
+    let mut analysis = analysis.clone();
+    for group in &mut analysis.groups {
+        if let Some(name) = crate::group::trait_attribution(&group.key) {
+            group.crate_name.clear();
+            group.crate_name.push_str(name);
+        }
+    }
+    let comparison = comparison.map(Comparison::attributed_to_traits);
+    let mut options = options.clone();
+    // An unknown crate is always classified as other in the trait view.
+    options.own_crates.retain(|name| name != "?");
+    options.std_crates.retain(|name| name != "?");
+    render(&analysis, comparison.as_ref(), &options)
 }
 
 /// The class of a crate under `options`.

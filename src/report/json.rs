@@ -15,15 +15,35 @@ const SCHEMA: u64 = 2;
 /// `docs/reference.md`; within schema 2 keys are only ever added.
 #[must_use]
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
-    let analysis = &head.analysis;
-    let comparison = base.comparison();
+    let own_given = !options.own_crates.is_empty();
+    super::render_in_attribution_view(
+        &head.analysis,
+        base.comparison(),
+        options,
+        |analysis, comparison, options| {
+            write_report(head, base, analysis, comparison, options, own_given)
+        },
+    )
+}
+
+fn write_report(
+    head: &Record,
+    base: Base<'_>,
+    analysis: &Analysis,
+    comparison: Option<&Comparison>,
+    options: &RenderOptions,
+    own_given: bool,
+) -> String {
     let mut out = Out::with_capacity(512 + 128 * analysis.groups.len());
     out.raw("{");
     out.text("format", "mono-watch-report");
     out.number("schema", SCHEMA);
+    if let Some(mode) = options.crate_attribution {
+        out.text("crate_attribution", mode.as_str());
+    }
 
     write_target(&mut out, head);
-    write_breakdown(&mut out, analysis, options);
+    write_breakdown(&mut out, analysis, options, own_given);
     write_base(&mut out, head, base, comparison);
     write_changes(&mut out, comparison, options);
     let shown = write_groups(&mut out, analysis, options);
@@ -61,14 +81,14 @@ fn write_target(out: &mut Out, head: &Record) {
     out.raw("}");
 }
 
-fn write_breakdown(out: &mut Out, analysis: &Analysis, options: &RenderOptions) {
+fn write_breakdown(out: &mut Out, analysis: &Analysis, options: &RenderOptions, own_given: bool) {
     let split = breakdown(analysis, &options.own_crates, &options.std_crates);
     out.open("breakdown", "{");
     out.number("own", split.own);
     out.number("std", split.std);
     out.number("other", split.other);
     out.number("unattributed", split.unattributed);
-    out.boolean("own_given", !options.own_crates.is_empty());
+    out.boolean("own_given", own_given);
     out.raw("}");
 }
 

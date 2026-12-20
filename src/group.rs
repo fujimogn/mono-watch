@@ -105,6 +105,55 @@ pub(crate) fn crate_of(key: &str) -> String {
     }
 }
 
+/// The report's replacement for a recorded crate in the trait view.
+pub(crate) fn trait_attribution(key: &str) -> Option<&str> {
+    let Some(inner) = key.strip_prefix('<') else {
+        return (!key.contains("::")).then_some("?");
+    };
+    Some(match outer_trait_crate(inner) {
+        Some("core" | "alloc" | STD_CRATE) => STD_CRATE,
+        Some(name) => name,
+        None => "?",
+    })
+}
+
+/// Reads the defining crate from an explicit, outer trait path.
+fn outer_trait_crate(inner: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    let mut trait_start = None;
+    for (at, character) in inner.char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' if previous == '-' => {}
+            '>' if depth == 0 => {
+                let method = inner[at + 1..].strip_prefix("::")?;
+                if method.is_empty() {
+                    return None;
+                }
+                let (root, path) = inner.get(trait_start?..at)?.split_once("::")?;
+                let mut characters = root.chars();
+                return (!path.is_empty()
+                    && characters
+                        .next()
+                        .is_some_and(|c| c == '_' || c.is_alphabetic())
+                    && characters.all(|c| c == '_' || c.is_alphanumeric())
+                    && !matches!(root, "crate" | "self" | "Self" | "super"))
+                .then_some(root);
+            }
+            '>' => depth -= 1,
+            ' ' if depth == 0 && inner[at..].starts_with(" as ") => {
+                if trait_start.replace(at + " as ".len()).is_some() {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        previous = character;
+    }
+    None
+}
+
 /// Splits `<A as B>::rest` into `A` and `B`.
 fn qualified_parts(key: &str) -> Option<(&str, &str)> {
     let inner = key.strip_prefix('<')?;

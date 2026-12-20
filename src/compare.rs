@@ -99,6 +99,28 @@ impl Comparison {
     }
 }
 
+impl Comparison {
+    pub(crate) fn attributed_to_traits(&self) -> Self {
+        let mut report = self.clone();
+        report.changes.retain_mut(|change| {
+            if let Some(name) = crate::group::trait_attribution(&change.key) {
+                for crate_name in [&mut change.before_crate, &mut change.after_crate]
+                    .into_iter()
+                    .flatten()
+                {
+                    crate_name.clear();
+                    crate_name.push_str(name);
+                }
+            }
+
+            change.before_crate != change.after_crate
+                || change.before_bytes != change.after_bytes
+                || change.before_copies != change.after_copies
+        });
+        report
+    }
+}
+
 /// Compares two analyses group by group.
 #[must_use]
 pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {

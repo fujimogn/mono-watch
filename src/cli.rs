@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use mono_watch::{RenderOptions, Scope};
+use mono_watch::{CrateAttribution, RenderOptions, Scope};
 
 pub const USAGE: &str = "\
 usage: mono-watch <command> [options]
@@ -25,6 +25,8 @@ options of every command:
                             and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
                             JSON fields: https://github.com/fujimogn/mono-watch/blob/main/docs/reference.md#report-json-keys
+      --crate-attribution <MODE>
+                            type (default) or trait
 
   -h, --help                print the help of a command and exit
   -V, --version             print the version and exit
@@ -161,7 +163,7 @@ const fn option(long: &'static str, kind: ValueKind) -> Opt {
 }
 
 /// The options of every command.
-const DISPLAY: [Opt; 7] = [
+const DISPLAY: [Opt; 8] = [
     Opt {
         long: "top",
         short: Some("-n"),
@@ -173,6 +175,7 @@ const DISPLAY: [Opt; 7] = [
     option("scope", ValueKind::Text),
     option("filter", ValueKind::Text),
     option("format", ValueKind::Text),
+    option("crate-attribution", ValueKind::Text),
 ];
 /// `--help` and `--version` count only where an option is expected.
 const HELP: [&str; 4] = ["--help", "-h", "--version", "-V"];
@@ -384,6 +387,12 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
         Some(other) => return Err(format!("--format is text or json, not {other}")),
     };
     let mut options = RenderOptions::default();
+    options.crate_attribution = match values.remove("crate-attribution").as_deref() {
+        None => None,
+        Some("type") => Some(CrateAttribution::Type),
+        Some("trait") => Some(CrateAttribution::Trait),
+        Some(other) => return Err(format!("--crate-attribution is type or trait, not {other}")),
+    };
     options.top = number(values.remove("top"), options.top)?;
     options.top_increase = number(values.remove("top-increase"), options.top_increase)?;
     options.own_crates = list(values.remove("own-crates"));
