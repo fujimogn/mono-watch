@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::{PdbSource, keep_symbol, missing_debug_information, turbofish};
+use super::{PdbSource, PdbSymbolKind, keep_symbol, missing_debug_information, turbofish};
 
 /// Every record of a real PDB that `pdb2` parses as a procedure or a
 /// public symbol has a kind in the tables, so checking the kind first
@@ -110,12 +110,14 @@ fn codeview_type_arguments_take_the_demangled_form() {
 fn pdb_alias_order_does_not_change_the_selected_name() {
     for names in [["z", "a"], ["a", "z"]] {
         let mut symbols = BTreeMap::new();
-        keep_symbol(symbols.entry(12), u64::MAX, "A-public".into(), true);
+        let public = PdbSymbolKind::Public { is_function: true };
+        keep_symbol(symbols.entry(12), public, "A-public".into());
         for name in names {
-            keep_symbol(symbols.entry(12), 16, name.into(), true);
+            keep_symbol(symbols.entry(12), PdbSymbolKind::Procedure(16), name.into());
         }
-        keep_symbol(symbols.entry(12), u64::MAX, "B-public".into(), true);
-        assert_eq!(symbols[&12], (16, "a".to_owned(), true));
+        keep_symbol(symbols.entry(12), public, "B-public".into());
+        assert!(matches!(symbols[&12].kind, PdbSymbolKind::Procedure(16)));
+        assert_eq!(symbols[&12].name, "a");
     }
 }
 

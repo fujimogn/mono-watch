@@ -8,7 +8,7 @@ use std::collections::btree_map::Entry;
 use object::{BinaryFormat, Object, ObjectSection};
 use pdb2::FallibleIterator;
 
-use super::{SizeSource, TextSection, counted_functions};
+use super::{SizeSource, Symbol, TO_NEXT_SYMBOL, TextSection, counted_functions};
 use crate::error::{Error, ErrorKind};
 
 const TEXT: &str = ".text";
@@ -189,8 +189,7 @@ pub(super) fn text_section(
         )
     })?;
     let inside = |rva: u64| (start..end).contains(&rva);
-    // Address -> (length, name, function), procedures first.
-    let mut found: BTreeMap<u64, (u64, String, bool)> = BTreeMap::new();
+    let mut found = BTreeMap::new();
     let mut modules = debug.modules().map_err(pdb_error)?;
     // The executable's own crate is linked as rustc objects directly, its
     // dependencies from archives. Without debug information those objects
@@ -219,9 +218,8 @@ pub(super) fn text_section(
                 all_procedures += 1;
                 keep_symbol(
                     found.entry(u64::from(rva.0)),
-                    u64::from(procedure.len),
+                    PdbSymbolKind::Procedure(procedure.len),
                     procedure.name,
-                    true,
                 );
             }
         }
@@ -239,48 +237,86 @@ pub(super) fn text_section(
         {
             keep_symbol(
                 found.entry(u64::from(rva.0)),
-                u64::MAX,
+                PdbSymbolKind::Public {
+                    is_function: public.function || public.code,
+                },
                 public.name,
-                public.function || public.code,
             );
         }
     }
     let symbols = found
         .into_iter()
-        .map(|(rva, (length, name, function))| {
-            let name = if length != u64::MAX && name.contains('<') {
+        .map(|(rva, PdbSymbol { name, kind })| {
+            let name = if matches!(kind, PdbSymbolKind::Procedure(_)) && name.contains('<') {
                 turbofish(&name)
             } else {
                 name
             };
-            (base + rva, length, Cow::Owned(name), function)
+            Symbol {
+                address: base + rva,
+                length: kind.length(),
+                name: Cow::Owned(name),
+                is_function: kind.is_function(),
+            }
         })
         .collect();
     counted_functions(symbols, TEXT, SizeSource::PdbLength, size, absolute_end).map(Some)
 }
 
+#[derive(Clone, Copy)]
+enum PdbSymbolKind {
+    Procedure(u32),
+    Public { is_function: bool },
+}
+
+impl PdbSymbolKind {
+    fn priority(self) -> (bool, bool) {
+        (matches!(self, Self::Public { .. }), !self.is_function())
+    }
+
+    fn length(self) -> u64 {
+        match self {
+            Self::Procedure(length) => u64::from(length),
+            Self::Public { .. } => TO_NEXT_SYMBOL,
+        }
+    }
+
+    fn is_function(self) -> bool {
+        match self {
+            Self::Procedure(_) => true,
+            Self::Public { is_function } => is_function,
+        }
+    }
+}
+
+struct PdbSymbol {
+    name: String,
+    kind: PdbSymbolKind,
+}
+
 /// A procedure wins over a public entry at the same address. Among
 /// otherwise equivalent candidates prefer the smallest CodeView name.
-fn keep_symbol(
-    entry: Entry<'_, u64, (u64, String, bool)>,
-    length: u64,
-    name: pdb2::RawString<'_>,
-    function: bool,
-) {
+fn keep_symbol(entry: Entry<'_, u64, PdbSymbol>, kind: PdbSymbolKind, name: pdb2::RawString<'_>) {
     match entry {
         Entry::Vacant(slot) => {
-            slot.insert((length, name.to_string().into_owned(), function));
+            slot.insert(PdbSymbol {
+                name: name.to_string().into_owned(),
+                kind,
+            });
         }
         Entry::Occupied(mut slot) => {
-            let (old_length, old_name, old_function) = slot.get();
-            let kind = (length == u64::MAX, !function);
-            let old_kind = (*old_length == u64::MAX, !old_function);
-            if kind > old_kind {
+            let old = slot.get();
+            let priority = kind.priority();
+            let old_priority = old.kind.priority();
+            if priority > old_priority {
                 return;
             }
             let name = name.to_string();
-            if kind < old_kind || name.as_ref() < old_name {
-                slot.insert((length, name.into_owned(), function));
+            if priority < old_priority || name.as_ref() < old.name.as_str() {
+                slot.insert(PdbSymbol {
+                    name: name.into_owned(),
+                    kind,
+                });
             }
         }
     }

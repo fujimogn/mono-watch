@@ -278,6 +278,16 @@ fn group(text: TextSection<'_>, file_bytes: u64) -> Analysis {
     }
 }
 
+/// A name and a possible function boundary in a text section.
+struct Symbol<'a> {
+    address: u64,
+    length: u64,
+    name: Cow<'a, str>,
+    is_function: bool,
+}
+
+const TO_NEXT_SYMBOL: u64 = u64::MAX;
+
 /// Lists the counted functions of the text section.
 ///
 /// ELF uses each `STT_FUNC` size (PE, read by [`analyze_pe`], the PDB procedure length), cut at the next symbol and the section end;
@@ -317,7 +327,7 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
         )
     })?;
 
-    let mut symbols: Vec<(u64, u64, Cow<'_, str>, bool)> = Vec::new();
+    let mut symbols = Vec::new();
     for symbol in file.symbols() {
         if symbol.section_index() != Some(index) {
             continue;
@@ -351,22 +361,26 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
             }
             (_, name) => name,
         };
-        symbols.push((address, symbol.size(), name, function));
+        symbols.push(Symbol {
+            address,
+            length: symbol.size(),
+            name,
+            is_function: function,
+        });
     }
     if format == BinaryFormat::MachO {
         // Mach-O has no sizes: each function runs to the next symbol.
         for symbol in &mut symbols {
-            symbol.1 = u64::MAX;
+            symbol.length = TO_NEXT_SYMBOL;
         }
     }
     counted_functions(symbols, wanted, size_source, size, end)
 }
 
-/// Turns the symbols of one section, as `(address, size, name, function)`,
-/// into the counted functions. Aliases at one address count once, and no
+/// Turns the symbols of one section into the counted functions. Aliases at one address count once, and no
 /// function reaches past the next symbol or the section `end`.
 fn counted_functions<'a>(
-    mut symbols: Vec<(u64, u64, Cow<'a, str>, bool)>,
+    mut symbols: Vec<Symbol<'a>>,
     section: &str,
     size_source: SizeSource,
     section_bytes: u64,
@@ -374,28 +388,30 @@ fn counted_functions<'a>(
 ) -> Result<TextSection<'a>, Error> {
     // Functions first at one address so an alias label does not hide them.
     symbols.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| b.3.cmp(&a.3))
-            .then_with(|| a.2.cmp(&b.2))
+        a.address
+            .cmp(&b.address)
+            .then_with(|| b.is_function.cmp(&a.is_function))
+            .then_with(|| a.name.cmp(&b.name))
     });
-    symbols.dedup_by_key(|s| s.0);
+    symbols.dedup_by_key(|symbol| symbol.address);
 
     let mut functions = Vec::new();
     for i in 0..symbols.len() {
-        let (address, declared, _, function) = symbols[i];
-        if !function {
+        let symbol = &symbols[i];
+        if !symbol.is_function {
             continue;
         }
         // Nothing may reach past the next symbol or the section end, so the
         // counted bytes never exceed the section even for broken sizes.
-        let room = symbols.get(i + 1).map_or(end, |next| next.0) - address;
-        let size = declared.min(room);
+        let address = symbol.address;
+        let room = symbols.get(i + 1).map_or(end, |next| next.address) - address;
+        let size = symbol.length.min(room);
         if size == 0 {
             continue;
         }
         // Each name is moved out once, still borrowed from the file.
         functions.push(Function {
-            name: std::mem::take(&mut symbols[i].2),
+            name: std::mem::take(&mut symbols[i].name),
             address,
             size,
         });
