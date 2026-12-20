@@ -314,6 +314,8 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
             Ok(name) => Cow::Borrowed(name),
             Err(_) => String::from_utf8_lossy(bytes),
         };
+        let function = symbol.kind() == SymbolKind::Text
+            && !(format == BinaryFormat::MachO && is_label(&name));
         let name = match (format, name) {
             (BinaryFormat::MachO, Cow::Borrowed(name)) => {
                 Cow::Borrowed(name.strip_prefix('_').unwrap_or(name))
@@ -323,7 +325,6 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
             }
             (_, name) => name,
         };
-        let function = symbol.kind() == SymbolKind::Text && !is_label(&name);
         symbols.push((address, symbol.size(), name, function));
     }
     if format == BinaryFormat::MachO {

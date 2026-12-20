@@ -176,11 +176,12 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'static>, String> 
         if address < start || address >= end {
             continue;
         }
+        let function = symbol.kind() == SymbolKind::Text
+            && (format != BinaryFormat::MachO || !is_label(&name));
         let name = match format {
             BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(&name),
             _ => &name,
         };
-        let function = symbol.kind() == SymbolKind::Text && !is_label(name);
         symbols.push((address, symbol.size(), name.to_owned(), function));
     }
     if format == BinaryFormat::MachO {

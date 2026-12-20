@@ -111,9 +111,11 @@ pub fn macho(text_len: usize, symbols: &[Sym]) -> Vec<u8> {
     let sym_off = data_off + DATA_LEN;
     let mut strtab = vec![0u8];
     let mut nlist = Vec::new();
-    for &(name, value, _, _, in_text) in symbols {
+    for &(name, value, _, external_name, in_text) in symbols {
         let name_offset = u32::try_from(strtab.len()).expect("small");
-        strtab.push(b'_');
+        if external_name {
+            strtab.push(b'_');
+        }
         strtab.extend(name);
         strtab.push(0);
         nlist.extend(name_offset.to_le_bytes());

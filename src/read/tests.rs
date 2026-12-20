@@ -50,9 +50,9 @@ fn elf_uses_symbol_sizes_and_leaves_the_rest_unattributed() {
 fn macho_sizes_run_to_the_next_symbol_and_labels_are_not_counted() {
     let symbols: &[Sym] = &[
         (V0_U8.as_bytes(), 0, 0, true, true),
-        (b"ltmp0", 40, 0, true, true),
+        (b"ltmp0", 40, 0, false, true),
         (V0_U32.as_bytes(), 64, 0, true, true),
-        (b"GCC_except_table3", 100, 0, true, true),
+        (b"GCC_except_table3", 100, 0, false, true),
         (V0_MAIN.as_bytes(), 128, 0, true, true),
         (b"other_section", 8, 0, false, false),
     ];
@@ -91,7 +91,7 @@ fn stripped_files_give_a_reason() {
 #[test]
 fn macho_aliases_at_one_address_are_counted_once_and_labels_do_not_hide_functions() {
     let symbols: &[Sym] = &[
-        (b"Ltmp0", 0, 0, true, true),
+        (b"Ltmp0", 0, 0, false, true),
         (V0_U8.as_bytes(), 0, 0, true, true),
         (V0_U32.as_bytes(), 64, 0, true, true),
         (b"zz_alias", 64, 0, true, true),
@@ -360,5 +360,17 @@ fn automatic_pdb_search_ignores_remote_and_device_prefixes() {
             [binary.with_extension("pdb")],
             "{name:?}"
         );
+    }
+}
+
+#[test]
+fn function_prefixes_that_resemble_macho_labels_are_counted() {
+    let symbols: &[Sym] = &[
+        (b"l_user", 0, 16, true, true),
+        (b"L_user", 16, 16, true, true),
+    ];
+    let expected = [("l_user".to_owned(), 16), ("L_user".to_owned(), 16)];
+    for data in [elf(32, symbols), macho(32, symbols)] {
+        assert_eq!(sizes(&data), expected);
     }
 }
