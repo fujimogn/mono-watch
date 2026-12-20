@@ -295,8 +295,9 @@ the comparable groups did not change. A null `changes` means no group
 comparison was made. A baseline can still provide `base.text_delta` when
 its grouping rules are unknown or differ from the target's.
 
-The format is `mono-watch-report`, schema 2. Within a schema, existing
-keys keep their meaning and type. Readers should tolerate additional keys. The record JSON written by `track` is a
+The format is `mono-watch-report`, schema 2. Within a schema, keys
+are never removed or changed in meaning or type. Readers should tolerate
+additional keys. The record JSON written by `track` is a
 separate format. Use `--record-out` to save it for another comparison.
 
 ### Report JSON keys

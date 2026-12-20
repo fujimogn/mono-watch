@@ -17,7 +17,7 @@ commands:
 
 options of every command:
   -n, --top <N>             rows of duplicated functions (default 20, 0 for all)
-      --top-increase <N>    rows of increases (default 5, 0 for all)
+      --top-increase <N>    rows of increases and crate changes (default 5, 0 for all)
       --own-crates <A,B>    crates counted as your own (`-` is read as `_`)
       --std-crates <A,B>    crates counted as std besides core, alloc and std
       --scope <LIST>        classes to list: own, std, other (default all)

@@ -39,6 +39,11 @@ fn report(dir: &Path, args: &[&str]) -> Value {
 #[test]
 fn earlier_records_keep_the_text_total_without_claiming_group_changes() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("older-grouping");
+    match fs::remove_dir_all(&dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot clear {}: {error}", dir.display()),
+    }
     let original = record(&dir, "before", "old", 32);
     let mut legacy: Value = serde_json::from_str(&original.to_json_string()).unwrap();
     legacy["schema"] = 1.into();

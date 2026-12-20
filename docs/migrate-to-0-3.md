@@ -21,7 +21,8 @@ You can keep the same cache directory. Version 0.3 writes to a new layout
 and reads older records when their complete identity matches. Version 0.2
 only sees its own layout, so a baseline written only by 0.3 appears as
 `base: missing` in 0.2. Keep a record made with 0.2 for any comparison you
-still need to run on 0.2.
+still need to run on 0.2. Re-recording the same commit with 0.2 after 0.3
+has saved it leaves the 0.3 record in use by 0.3.
 
 Older records have unknown grouping rules. To compare groups, use the same
 mono-watch version to run `track` on both original executables. Pass the

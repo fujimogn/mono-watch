@@ -4,8 +4,9 @@ use std::fmt::Write as _;
 
 mod v0;
 
-/// Increment when the same input symbols can produce different group keys
-/// or membership. Formatting and cache layout do not affect this revision.
+/// Increment when the same input can produce different group keys,
+/// membership, crate attribution, symbol selection, or size assignment.
+/// Formatting and cache layout do not affect this revision.
 pub(crate) const GROUPING_RULES: u64 = 1;
 
 pub(crate) const STD_CRATE: &str = "std";
