@@ -354,6 +354,8 @@ fn automatic_pdb_search_ignores_remote_and_device_prefixes() {
         "//example.invalid/share/app.pdb",
         r"\\?\C:\app.pdb",
         r"\\.\pipe\app.pdb",
+        r"\??\UNC\example.invalid\share\app.pdb",
+        r"\??\C:\app.pdb",
     ] {
         assert_eq!(
             super::pdb_candidates(name, binary),

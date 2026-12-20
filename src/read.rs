@@ -210,7 +210,10 @@ fn pdb_candidates(named: &str, binary: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::with_capacity(3);
     // The executable supplies this string. Windows treats slash and
     // backslash alike in network and device prefixes.
-    if !matches!(named.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
+    if !matches!(
+        named.as_bytes(),
+        [b'/' | b'\\', b'/' | b'\\', ..] | [b'/' | b'\\', b'?', b'?', b'/' | b'\\', ..]
+    ) {
         paths.push(PathBuf::from(named));
     }
     paths.push(beside.clone());
