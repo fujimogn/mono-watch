@@ -3,7 +3,9 @@
 use std::io::Write as _;
 
 use super::{Agreement, Base, RenderOptions, agreement, breakdown, class, known};
-use crate::record::Record;
+use crate::compare::Comparison;
+use crate::read::Analysis;
+use crate::record::{Conditions, Record};
 
 const SCHEMA: u64 = 1;
 
@@ -76,38 +78,53 @@ impl Out {
 /// `docs/reference.md`; within schema 1 keys are only ever added.
 #[must_use]
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
-    let a = &head.analysis;
-    let c = &head.conditions;
-    let mut out = Out(Vec::with_capacity(512 + 128 * a.groups.len()));
+    let analysis = &head.analysis;
+    let comparison = base.comparison();
+    let mut out = Out(Vec::with_capacity(512 + 128 * analysis.groups.len()));
     out.raw("{");
     out.text("format", "mono-watch-report");
     out.number("schema", SCHEMA);
 
+    write_target(&mut out, head);
+    write_breakdown(&mut out, analysis, options);
+    write_base(&mut out, &head.conditions, base, comparison);
+    write_changes(&mut out, comparison, options);
+    let shown = write_groups(&mut out, analysis, options);
+    write_filter(&mut out, options, shown, analysis.groups.len());
+    out.raw("}}\n");
+    String::from_utf8(out.0).expect("JSON written from strings is UTF-8")
+}
+
+fn write_target(out: &mut Out, head: &Record) {
+    let analysis = &head.analysis;
+    let conditions = &head.conditions;
     out.open("target", "{");
-    out.text("name", &c.name);
+    out.text("name", &conditions.name);
     // An executable read without conditions (show, diff) has none of these.
-    let conditions = known(c);
-    out.known("triple", &c.triple);
-    out.known("rustc", &c.rustc);
-    if conditions {
-        out.text("build_conditions", &c.build_conditions);
-        out.text("build_key", &c.build_key());
+    let has_conditions = known(conditions);
+    out.known("triple", &conditions.triple);
+    out.known("rustc", &conditions.rustc);
+    if has_conditions {
+        out.text("build_conditions", &conditions.build_conditions);
+        out.text("build_key", &conditions.build_key());
     } else {
         out.null("build_conditions");
         out.null("build_key");
     }
     out.known("commit", &head.commit);
-    out.text("section", &a.section);
-    match a.size_source {
+    out.text("section", &analysis.section);
+    match analysis.size_source {
         Some(source) => out.text("size_source", source.as_str()),
         None => out.null("size_source"),
     }
-    out.number("text_bytes", a.text_bytes);
-    out.number("file_bytes", a.file_bytes);
-    out.number("counted_bytes", a.counted_bytes);
+    out.number("text_bytes", analysis.text_bytes);
+    out.number("file_bytes", analysis.file_bytes);
+    out.number("counted_bytes", analysis.counted_bytes);
     out.raw("}");
+}
 
-    let split = breakdown(a, &options.own_crates, &options.std_crates);
+fn write_breakdown(out: &mut Out, analysis: &Analysis, options: &RenderOptions) {
+    let split = breakdown(analysis, &options.own_crates, &options.std_crates);
     out.open("breakdown", "{");
     out.number("own", split.own);
     out.number("std", split.std);
@@ -115,7 +132,14 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     out.number("unattributed", split.unattributed);
     out.boolean("own_given", !options.own_crates.is_empty());
     out.raw("}");
+}
 
+fn write_base(
+    out: &mut Out,
+    head_conditions: &Conditions,
+    base: Base<'_>,
+    comparison: Option<&Comparison>,
+) {
     out.open("base", "{");
     let (status, commit, reason) = match base {
         Base::NotGiven => ("none", None, None),
@@ -140,7 +164,7 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     }
     match base {
         Base::Found { conditions, .. } => {
-            let (word, names) = match agreement(c, conditions) {
+            let (word, names) = match agreement(head_conditions, conditions) {
                 Agreement::Same => ("same", Vec::new()),
                 Agreement::Differ(names) => ("differ", names),
                 Agreement::Unknown => ("unknown", Vec::new()),
@@ -160,7 +184,6 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             out.null("conditions_differ");
         }
     }
-    let comparison = base.comparison();
     match comparison {
         Some(cmp) => {
             out.number("text_bytes", cmp.text_before);
@@ -174,7 +197,9 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         }
     }
     out.raw("}");
+}
 
+fn write_changes(out: &mut Out, comparison: Option<&Comparison>, options: &RenderOptions) {
     match comparison {
         Some(cmp) => {
             out.open("changes", "[");
@@ -200,10 +225,12 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         }
         None => out.null("changes"),
     }
+}
 
+fn write_groups(out: &mut Out, analysis: &Analysis, options: &RenderOptions) -> usize {
     out.open("groups", "[");
     let mut shown = 0usize;
-    for group in &a.groups {
+    for group in &analysis.groups {
         let class = class(&group.crate_name, options);
         if !options.shows(&group.key, class) {
             continue;
@@ -218,7 +245,10 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         out.raw("}");
     }
     out.raw("]");
+    shown
+}
 
+fn write_filter(out: &mut Out, options: &RenderOptions, shown: usize, total: usize) {
     out.open("filter", "{");
     out.open("scope", "[");
     for (i, name) in options.scope.names().iter().enumerate() {
@@ -233,7 +263,5 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         None => out.null("regex"),
     }
     out.number("shown", shown);
-    out.number("total", a.groups.len());
-    out.raw("}}\n");
-    String::from_utf8(out.0).expect("JSON written from strings is UTF-8")
+    out.number("total", total);
 }

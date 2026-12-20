@@ -4,10 +4,12 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use super::{Agreement, Base, RenderOptions, Scope, agreement, breakdown, class};
-use crate::record::Record;
+use crate::compare::Comparison;
+use crate::read::Analysis;
+use crate::record::{Conditions, Record};
 
 /// The text, or `(empty)`.
-fn shown(text: &str) -> &str {
+fn or_empty(text: &str) -> &str {
     if text.is_empty() { "(empty)" } else { text }
 }
 
@@ -57,13 +59,49 @@ const SHARE_COLUMN: usize = 6;
 const SHARE_NUMBER_COLUMN: usize = SHARE_COLUMN - 1;
 const SHORT_COMMIT_LENGTH: usize = 9;
 
+const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.";
+
 /// Renders the human report of one executable.
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
-    let (top, top_increase) = (options.top, options.top_increase);
-    let a = &head.analysis;
     let mut out = String::new();
     let comparison = base.comparison();
+    write_heading(&mut out, &head.conditions);
+    write_base(&mut out, &head.conditions, base);
+    write_totals(&mut out, &head.analysis, comparison, options);
+    if !options.lists_all() {
+        write_filter(&mut out, &head.analysis, options);
+    }
+    if let Some(comparison) = comparison {
+        write_increases(&mut out, comparison, options);
+    }
+    write_duplicates(&mut out, &head.analysis, options);
+    let _ = writeln!(out, "{SIZE_NOTE}");
+    out
+}
+
+fn write_heading(out: &mut String, conditions: &Conditions) {
+    let _ = write!(out, "mono-watch: {}", visible_name(&conditions.name));
+    match (conditions.triple.is_empty(), conditions.rustc.is_empty()) {
+        (false, false) => {
+            let _ = write!(
+                out,
+                " ({}, {})",
+                conditions.triple,
+                rustc_label(&conditions.rustc)
+            );
+        }
+        (false, true) => {
+            let _ = write!(out, " ({})", conditions.triple);
+        }
+        (true, false) => {
+            let _ = write!(out, " ({})", rustc_label(&conditions.rustc));
+        }
+        (true, true) => {}
+    }
+}
+
+fn write_base(out: &mut String, conditions: &Conditions, base: Base<'_>) {
     let base_text = match base {
         Base::Found {
             commit: "",
@@ -77,40 +115,36 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         }
         Base::NotGiven => "base: none".to_owned(),
     };
-    let c = &head.conditions;
-    let _ = write!(out, "mono-watch: {}", visible_name(&c.name));
-    match (c.triple.is_empty(), c.rustc.is_empty()) {
-        (false, false) => {
-            let _ = write!(out, " ({}, {})", c.triple, rustc_label(&c.rustc));
-        }
-        (false, true) => {
-            let _ = write!(out, " ({})", c.triple);
-        }
-        (true, false) => {
-            let _ = write!(out, " ({})", rustc_label(&c.rustc));
-        }
-        (true, true) => {}
-    }
     let _ = writeln!(out, "\n  {base_text}");
-    if let Base::Found { conditions, .. } = base {
-        match agreement(c, conditions) {
+    if let Base::Found {
+        conditions: base_conditions,
+        ..
+    } = base
+    {
+        match agreement(conditions, base_conditions) {
             Agreement::Same => {}
             Agreement::Unknown => {
                 let _ = writeln!(out, "  conditions: not known (an executable records none)");
             }
             Agreement::Differ(names) => {
-                let base = conditions.expect("known conditions");
+                let old_conditions = base_conditions.expect("known conditions");
                 let parts: Vec<String> = names
                     .iter()
                     .map(|&name| match name {
-                        "triple" => format!("triple {} -> {}", base.triple, c.triple),
+                        "triple" => {
+                            format!("triple {} -> {}", old_conditions.triple, conditions.triple)
+                        }
                         "rustc" => {
-                            format!("{} -> {}", rustc_label(&base.rustc), rustc_label(&c.rustc))
+                            format!(
+                                "{} -> {}",
+                                rustc_label(&old_conditions.rustc),
+                                rustc_label(&conditions.rustc)
+                            )
                         }
                         _ => format!(
                             "build conditions {} -> {}",
-                            shown(&base.build_conditions),
-                            shown(&c.build_conditions)
+                            or_empty(&old_conditions.build_conditions),
+                            or_empty(&conditions.build_conditions)
                         ),
                     })
                     .collect();
@@ -118,22 +152,30 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             }
         }
     }
-    let delta = comparison.map_or(String::new(), |c| {
+}
+
+fn write_totals(
+    out: &mut String,
+    analysis: &Analysis,
+    comparison: Option<&Comparison>,
+    options: &RenderOptions,
+) {
+    let delta = comparison.map_or(String::new(), |comparison| {
         format!(
             " ({} B, {})",
-            signed_bytes(c.text_delta()),
-            percent(c.text_delta(), c.text_before)
+            signed_bytes(comparison.text_delta()),
+            percent(comparison.text_delta(), comparison.text_before)
         )
     });
     let _ = writeln!(
         out,
         "  {} {} B{delta}  file {} B  in functions {:.1}%",
-        a.section,
-        bytes(a.text_bytes),
-        bytes(a.file_bytes),
-        ratio(a.counted_bytes, a.text_bytes)
+        analysis.section,
+        bytes(analysis.text_bytes),
+        bytes(analysis.file_bytes),
+        ratio(analysis.counted_bytes, analysis.text_bytes)
     );
-    let split = breakdown(a, &options.own_crates, &options.std_crates);
+    let split = breakdown(analysis, &options.own_crates, &options.std_crates);
     let own = if options.own_crates.is_empty() {
         "own (not given, counted as other)".to_owned()
     } else {
@@ -146,72 +188,82 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         bytes(split.std),
         bytes(split.unattributed)
     );
-    let shown = |key: &str, crate_name: &str| {
-        options.lists_all() || options.shows(key, class(crate_name, options))
-    };
-    if !options.lists_all() {
-        let listed = a
-            .groups
-            .iter()
-            .filter(|g| shown(&g.key, &g.crate_name))
-            .count();
-        let mut how = String::new();
-        if options.scope != Scope::default() {
-            let _ = write!(how, " --scope {}", options.scope.names().join(","));
-        }
-        if let Some(pattern) = options.filter() {
-            // Quoted for a POSIX shell, so the line can be pasted back.
-            let _ = write!(how, " --filter '{}'", pattern.replace('\'', "'\\''"));
-        }
-        let _ = writeln!(
-            out,
-            "  filtered:{how}  ({listed} of {} groups)",
-            a.groups.len()
-        );
+}
+
+fn is_listed(options: &RenderOptions, key: &str, crate_name: &str) -> bool {
+    options.lists_all() || options.shows(key, class(crate_name, options))
+}
+
+fn write_filter(out: &mut String, analysis: &Analysis, options: &RenderOptions) {
+    let listed = analysis
+        .groups
+        .iter()
+        .filter(|g| is_listed(options, &g.key, &g.crate_name))
+        .count();
+    let mut how = String::new();
+    if options.scope != Scope::default() {
+        let _ = write!(how, " --scope {}", options.scope.names().join(","));
     }
-    if let Some(c) = comparison {
-        // A change has no crate of its own; its key gives it.
-        let changes: Vec<_> = c
-            .changes
-            .iter()
-            .filter(|x| options.lists_all() || shown(&x.key, &crate::group::crate_of(&x.key)))
-            .collect();
-        let _ = writeln!(out, "  {} increases", count_label(top_increase));
-        let increases: Vec<_> = changes
-            .iter()
-            .filter(|x| x.delta() > 0)
-            .take(rows(top_increase))
-            .collect();
-        if increases.is_empty() {
-            let _ = writeln!(out, "    (no function grew)");
-        }
-        for change in increases {
-            let mark = if change.before_copies == 0 {
-                "  [NEW]"
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                out,
-                "    {:>BYTES_COLUMN$} B  {:>CHANGE_PERCENT_COLUMN$}  {}  copies {}→{}{mark}",
-                signed_bytes(change.delta()),
-                percent(change.delta(), change.before_bytes),
-                visible_name(&change.key),
-                change.before_copies,
-                change.after_copies
-            );
-        }
-        let removed = changes.iter().filter(|x| x.after_copies == 0).count();
-        if removed > 0 {
-            let _ = writeln!(out, "    [DEL] functions removed: {removed}");
-        }
-        let _ = writeln!(
-            out,
-            "    {:>BYTES_COLUMN$} B  {:CHANGE_PERCENT_COLUMN$}  [inlined or unattributed]",
-            signed_bytes(c.unattributed_delta),
+    if let Some(pattern) = options.filter() {
+        // Quoted for a POSIX shell, so the line can be pasted back.
+        let _ = write!(how, " --filter '{}'", pattern.replace('\'', "'\\''"));
+    }
+    let _ = writeln!(
+        out,
+        "  filtered:{how}  ({listed} of {} groups)",
+        analysis.groups.len()
+    );
+}
+
+fn write_increases(out: &mut String, comparison: &Comparison, options: &RenderOptions) {
+    let top_increase = options.top_increase;
+    // A change has no crate of its own; its key gives it.
+    let changes: Vec<_> = comparison
+        .changes
+        .iter()
+        .filter(|x| {
+            options.lists_all() || is_listed(options, &x.key, &crate::group::crate_of(&x.key))
+        })
+        .collect();
+    let _ = writeln!(out, "  {} increases", count_label(top_increase));
+    let increases: Vec<_> = changes
+        .iter()
+        .filter(|x| x.delta() > 0)
+        .take(rows(top_increase))
+        .collect();
+    if increases.is_empty() {
+        let _ = writeln!(out, "    (no function grew)");
+    }
+    for change in increases {
+        let mark = if change.before_copies == 0 {
+            "  [NEW]"
+        } else {
             ""
+        };
+        let _ = writeln!(
+            out,
+            "    {:>BYTES_COLUMN$} B  {:>CHANGE_PERCENT_COLUMN$}  {}  copies {}→{}{mark}",
+            signed_bytes(change.delta()),
+            percent(change.delta(), change.before_bytes),
+            visible_name(&change.key),
+            change.before_copies,
+            change.after_copies
         );
     }
+    let removed = changes.iter().filter(|x| x.after_copies == 0).count();
+    if removed > 0 {
+        let _ = writeln!(out, "    [DEL] functions removed: {removed}");
+    }
+    let _ = writeln!(
+        out,
+        "    {:>BYTES_COLUMN$} B  {:CHANGE_PERCENT_COLUMN$}  [inlined or unattributed]",
+        signed_bytes(comparison.unattributed_delta),
+        ""
+    );
+}
+
+fn write_duplicates(out: &mut String, analysis: &Analysis, options: &RenderOptions) {
+    let top = options.top;
     let _ = writeln!(
         out,
         "  {} duplicated (2+ copies, by total size)",
@@ -222,23 +274,20 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         "    {:>BYTES_COLUMN$}  {:>COPIES_COLUMN$}  {:>SHARE_COLUMN$}  name",
         "total B", "copies", "share"
     );
-    let duplicated = a
+    let duplicated = analysis
         .groups
         .iter()
-        .filter(|g| g.copies > 1 && shown(&g.key, &g.crate_name));
+        .filter(|g| g.copies > 1 && is_listed(options, &g.key, &g.crate_name));
     for group in duplicated.take(rows(top)) {
         let _ = writeln!(
             out,
             "    {:>BYTES_COLUMN$}  {:>COPIES_COLUMN$}  {:>SHARE_NUMBER_COLUMN$.1}%  {}",
             bytes(group.bytes),
             group.copies,
-            ratio(group.bytes, a.text_bytes),
+            ratio(group.bytes, analysis.text_bytes),
             visible_name(&group.key)
         );
     }
-    const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.";
-    let _ = writeln!(out, "{SIZE_NOTE}");
-    out
 }
 
 /// The first 9 digits of a commit hash; any other label stays whole.
