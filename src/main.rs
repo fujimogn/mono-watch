@@ -197,6 +197,10 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         .map_err(|e| (track.name.clone(), e.report()))?;
     let head = Record::new(conditions, &track.commit, analysis);
     let cache = Cache::new(&track.cache_dir);
+    let loaded = track
+        .base
+        .as_deref()
+        .map(|commit| (commit, cache.load(&head.conditions, commit)));
     // Writing is a side effect of the report; a failure is noted in it.
     let mut notes = Vec::new();
     if track.record
@@ -209,30 +213,21 @@ fn run_track(track: &Track) -> Result<String, Failure> {
     {
         notes.push(format!("  note: record not written: {}\n", reason.report()));
     }
-    let loaded = track
-        .base
-        .as_deref()
-        .map(|commit| (commit, cache.load(&head.conditions, commit)));
-    let comparison = match &loaded {
-        Some((_, Lookup::Found(base))) => Some(compare(&base.analysis, &head.analysis)),
-        _ => None,
-    };
-    if let Some(comparison) = &comparison {
-        note_closure_keys(comparison);
-    }
-    let base = match (&loaded, &comparison) {
-        (None, _) => Base::NotGiven,
-        // The base record was found under the head's own conditions.
-        (Some((commit, _)), Some(comparison)) => Base::Found {
-            commit,
-            path: None,
-            comparison,
-            conditions: Some(&head.conditions),
-        },
-        (Some((commit, Lookup::Unreadable { error, .. })), None) => {
-            Base::Unreadable { commit, error }
+    let comparison;
+    let base = match &loaded {
+        None => Base::NotGiven,
+        Some((commit, Lookup::Found(base))) => {
+            comparison = compare(&base.analysis, &head.analysis);
+            note_closure_keys(&comparison);
+            Base::Found {
+                commit,
+                path: None,
+                comparison: &comparison,
+                conditions: Some(&base.conditions),
+            }
         }
-        (Some((commit, _)), None) => Base::Missing { commit },
+        Some((commit, Lookup::Unreadable { error, .. })) => Base::Unreadable { commit, error },
+        Some((commit, _)) => Base::Missing { commit },
     };
     let mut report = render(&head, base, &track.display);
     match track.display.format {

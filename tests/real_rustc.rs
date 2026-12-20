@@ -621,3 +621,51 @@ fn main() {
         "{stdout}"
     );
 }
+
+#[test]
+fn track_compares_the_previous_record_before_replacing_the_same_commit() {
+    let dir = scratch("same-commit-base");
+    let cache = dir.join("cache");
+    let base = build(&dir, "base", PROGRAM);
+    let head = build(
+        &dir,
+        "head",
+        &PROGRAM.replace("+ widen(2u32)", "+ widen(2u32) + widen(3u16)"),
+    );
+    let common = [
+        "--name",
+        "app",
+        "--triple",
+        "target",
+        "--rustc",
+        "rustc",
+        "--build-conditions",
+        "release",
+        "--commit",
+        "same",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+    let (ok, stdout, stderr) = tool(&[&["track", base.to_str().unwrap()][..], &common].concat());
+    assert!(ok, "{stdout}{stderr}");
+    let (ok, stdout, stderr) = tool(
+        &[
+            &["track", head.to_str().unwrap()][..],
+            &common,
+            &["--base", "same"],
+        ]
+        .concat(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("app::widen  copies 2→3"), "{stdout}");
+    let (ok, stdout, stderr) = tool(
+        &[
+            &["track", head.to_str().unwrap()][..],
+            &common,
+            &["--base", "same", "--no-record"],
+        ]
+        .concat(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(!stdout.contains("app::widen  copies 2→3"), "{stdout}");
+}
