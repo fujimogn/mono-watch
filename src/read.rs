@@ -172,8 +172,16 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
     }
     let mut failure = None;
     for path in pdb_candidates(&named, binary) {
-        let pdb = match std::fs::read(&path) {
-            Ok(pdb) => pdb,
+        let candidate = std::fs::metadata(&path).and_then(|metadata| {
+            if metadata.is_file() {
+                std::fs::read(&path).map(Some)
+            } else {
+                Ok(None)
+            }
+        });
+        let pdb = match candidate {
+            Ok(Some(pdb)) => pdb,
+            Ok(None) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
                 failure.get_or_insert_with(|| Error::io("read", &path, error));
