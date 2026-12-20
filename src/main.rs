@@ -21,7 +21,7 @@ mod cli;
 use cli::{Diff, Display, Format, Request, Show, Track};
 
 fn main() -> ExitCode {
-    let request = match cli::parse(std::env::args().skip(1)) {
+    let request = match cli::parse(std::env::args_os().skip(1)) {
         Ok(request) => request,
         Err(error) => {
             eprintln!(

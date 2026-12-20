@@ -1,8 +1,8 @@
 use super::{Request, USAGE, parse};
 
-fn args(text: &[&str]) -> impl Iterator<Item = String> {
+fn args(text: &[&str]) -> impl Iterator<Item = std::ffi::OsString> {
     text.iter()
-        .map(|s| (*s).to_owned())
+        .map(|s| std::ffi::OsString::from(*s))
         .collect::<Vec<_>>()
         .into_iter()
 }

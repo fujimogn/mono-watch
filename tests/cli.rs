@@ -179,3 +179,52 @@ fn another_stdout_write_error_is_reported_as_failure() {
     );
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_paths_reach_file_analysis_instead_of_panicking() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let binary = env!("CARGO_BIN_EXE_mono-watch");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("non-utf8");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(std::ffi::OsStr::from_bytes(b"app-\xff"));
+    std::fs::copy(binary, &file).unwrap();
+    let output = Command::new(binary)
+        .arg("show")
+        .arg(file)
+        .output()
+        .expect("run with a non-UTF-8 filename");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.starts_with(b"mono-watch: app-"));
+}
+
+#[test]
+fn track_rejects_empty_record_identity_arguments() {
+    for (name, commit, base, rejected) in [
+        ("", "h", "b", "name"),
+        ("app", "", "b", "commit"),
+        ("app", "h", "", "base"),
+    ] {
+        refused(
+            &[
+                "track",
+                "app",
+                "--name",
+                name,
+                "--commit",
+                commit,
+                "--base",
+                base,
+                "--triple",
+                "target",
+                "--rustc",
+                "rustc",
+                "--build-conditions",
+                "",
+                "--cache-dir",
+                "records",
+            ],
+            &format!("--{rejected} must not be empty"),
+        );
+    }
+}

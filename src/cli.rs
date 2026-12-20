@@ -2,6 +2,7 @@
 //! and how the arguments are read. Part of the executable, not the library.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use mono_watch::{RenderOptions, Scope};
@@ -193,8 +194,8 @@ const TRACK: [Opt; 10] = [
 /// The arguments of one command after reading: positional values in order,
 /// and option values by long name (empty for a switch).
 struct Parsed {
-    positional: Vec<String>,
-    values: BTreeMap<&'static str, String>,
+    positional: Vec<OsString>,
+    values: BTreeMap<&'static str, OsString>,
 }
 
 /// What [`read`] found.
@@ -205,15 +206,16 @@ enum Read {
 }
 
 /// Reads the whole command line (without the program name).
-pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageError> {
+pub fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Request, UsageError> {
     let usage_error = |reason: String| UsageError { reason };
     let Some(command) = raw.next() else {
         return Err(usage_error("no command given".to_owned()));
     };
-    let (options, usage, positional): (&[Opt], &'static str, &[&str]) = match command.as_str() {
+    let command = command.to_string_lossy();
+    let (options, usage, positional): (&[Opt], &'static str, &[&str]) = match command.as_ref() {
         "--help" | "-h" => return Ok(Request::Help(USAGE)),
         "help" => {
-            return match raw.next().as_deref() {
+            return match raw.next().as_deref().map(OsStr::to_string_lossy).as_deref() {
                 None => Ok(Request::Help(USAGE)),
                 Some("show") => Ok(Request::Help(SHOW_USAGE)),
                 Some("diff") => Ok(Request::Help(DIFF_USAGE)),
@@ -251,22 +253,34 @@ pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageErro
             parsed.positional.len()
         )));
     }
-    let display = display(&mut parsed.values).map_err(fail)?;
+    let mut path = |key| parsed.values.remove(key).map(PathBuf::from);
+    let (pdb, pdb_old, pdb_new) = (path("pdb"), path("pdb-old"), path("pdb-new"));
+    let (cache_dir, record_out) = (path("cache-dir"), path("record-out"));
     let mut files = parsed.positional.into_iter().map(PathBuf::from);
     let mut file = || files.next().expect("counted above");
-    let mut values = parsed.values;
+    let mut values = parsed
+        .values
+        .into_iter()
+        .map(|(key, value)| {
+            value
+                .into_string()
+                .map(|value| (key, value))
+                .map_err(|_| fail(format!("--{key} must be valid UTF-8")))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let display = display(&mut values).map_err(fail)?;
     let mut take = |key: &str| values.remove(key);
-    Ok(match command.as_str() {
+    Ok(match command.as_ref() {
         "show" => Request::Show(Show {
             file: file(),
-            pdb: take("pdb").map(PathBuf::from),
+            pdb,
             display,
         }),
         "diff" => Request::Diff(Diff {
             old: file(),
             new: file(),
-            pdb_old: take("pdb-old").map(PathBuf::from),
-            pdb_new: take("pdb-new").map(PathBuf::from),
+            pdb_old,
+            pdb_new,
             display,
         }),
         _ => {
@@ -280,11 +294,11 @@ pub fn parse(mut raw: impl Iterator<Item = String>) -> Result<Request, UsageErro
                 rustc: required(take("rustc"), "rustc")?,
                 build_conditions: required(take("build-conditions"), "build-conditions")?,
                 commit: required(take("commit"), "commit")?,
-                cache_dir: required(take("cache-dir"), "cache-dir")?.into(),
+                cache_dir: cache_dir.ok_or_else(|| fail("--cache-dir is required".to_owned()))?,
                 base: take("base"),
                 record: take("no-record").is_none(),
-                record_out: take("record-out").map(PathBuf::from),
-                pdb: take("pdb").map(PathBuf::from),
+                record_out,
+                pdb,
                 display,
             }))
         }
@@ -348,48 +362,58 @@ fn display(values: &mut BTreeMap<&'static str, String>) -> Result<Display, Strin
 /// place of a value every text is a value, and only an exact option name is
 /// refused, since it most likely means the value was left out. After `--`
 /// every argument is positional.
-fn read(mut raw: impl Iterator<Item = String>, options: &[Opt]) -> Result<Read, String> {
+fn read(mut raw: impl Iterator<Item = OsString>, options: &[Opt]) -> Result<Read, String> {
     let all = || options.iter().chain(DISPLAY.iter());
     let find = |arg: &str| -> Option<&Opt> {
         all().find(|opt| arg.strip_prefix("--") == Some(opt.long) || opt.short == Some(arg))
     };
-    let is_option_name = |text: &str| HELP.contains(&text) || find(text).is_some();
+    let is_option_name = |text: &OsStr| {
+        text.to_str()
+            .is_some_and(|text| HELP.contains(&text) || find(text).is_some())
+    };
     let mut parsed = Parsed {
         positional: Vec::new(),
         values: BTreeMap::new(),
     };
     let mut only_positional = false;
     while let Some(arg) = raw.next() {
-        if only_positional || arg == "-" || !arg.starts_with('-') {
+        if only_positional || arg == "-" || !arg.as_encoded_bytes().starts_with(b"-") {
             parsed.positional.push(arg);
             continue;
         }
-        match arg.as_str() {
-            "--" => {
+        match arg.to_str() {
+            Some("--") => {
                 only_positional = true;
                 continue;
             }
-            "--help" | "-h" => return Ok(Read::Help),
-            "--version" | "-V" => return Ok(Read::Version),
+            Some("--help" | "-h") => return Ok(Read::Help),
+            Some("--version" | "-V") => return Ok(Read::Version),
             _ => {}
         }
         // `--name=value`, and a short option with its value attached (`-n5`).
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name, Some(value.to_owned())),
-            None if !arg.starts_with("--") && arg.len() > 2 && arg.is_char_boundary(2) => {
-                (&arg[..2], Some(arg[2..].to_owned()))
+        let bytes = arg.as_encoded_bytes();
+        let (name, inline) = match bytes.iter().position(|&byte| byte == b'=') {
+            Some(at) => (&bytes[..at], Some(at + 1)),
+            None if !bytes.starts_with(b"--") && bytes.len() > 2 && bytes[1].is_ascii() => {
+                (&bytes[..2], Some(2))
             }
-            None => (arg.as_str(), None),
+            None => (bytes, None),
         };
-        let opt = find(name).ok_or_else(|| format!("unknown option {name}"))?;
+        let opt = std::str::from_utf8(name)
+            .ok()
+            .and_then(find)
+            .ok_or_else(|| format!("unknown option {}", String::from_utf8_lossy(name)))?;
         let flag = format!("--{}", opt.long);
         let value = if opt.valued {
             match inline {
-                Some(value) => value,
+                Some(at) => inline_value(&arg, at),
                 None => {
                     let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
                     if is_option_name(&value) {
-                        return Err(format!("{flag} needs a value, not {value}"));
+                        return Err(format!(
+                            "{flag} needs a value, not {}",
+                            value.to_string_lossy()
+                        ));
                     }
                     value
                 }
@@ -397,13 +421,38 @@ fn read(mut raw: impl Iterator<Item = String>, options: &[Opt]) -> Result<Read, 
         } else if inline.is_some() {
             return Err(format!("{flag} takes no value"));
         } else {
-            String::new()
+            OsString::new()
         };
+        if matches!(opt.long, "name" | "commit" | "base") && value.is_empty() {
+            return Err(format!("{flag} must not be empty"));
+        }
         if parsed.values.insert(opt.long, value).is_some() {
             return Err(format!("{flag} is given twice"));
         }
     }
     Ok(Read::Parsed(parsed))
+}
+
+// The option prefix is recognized ASCII. On Rust 1.89, OsStr slicing is
+// still unstable, so keep non-UTF-8 inline path values in the native encoding.
+fn inline_value(arg: &OsStr, at: usize) -> OsString {
+    if let Some(text) = arg.to_str() {
+        return text[at..].into();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        OsStr::from_bytes(&arg.as_encoded_bytes()[at..]).to_owned()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+        OsString::from_wide(&arg.encode_wide().skip(at).collect::<Vec<_>>())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        arg.to_string_lossy()[at..].into()
+    }
 }
 
 #[cfg(test)]
