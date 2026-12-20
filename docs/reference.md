@@ -101,7 +101,7 @@ turn it into these options.
 | Command | Reads | Writes |
 | --- | --- | --- |
 | `mono-watch show <FILE>` | one executable | nothing |
-| `mono-watch diff <OLD> <NEW>` | two executables or record JSON files, in any mix | nothing |
+| `mono-watch diff <OLD> <NEW>` | two executables or record JSON files, in any mix. Use `-` for one record from stdin, or `./-` for a file named `-` | nothing |
 | `mono-watch track <FILE> ...` | one executable, and the base record from the cache | the record of the commit to the cache |
 
 `diff` reads a file as a record JSON when its first character that is not
@@ -284,10 +284,11 @@ schema 1, and does not change in 0.2.
 On Windows (`x86_64-pc-windows-msvc`) the executable is a PE file and its
 function symbols are in the PDB that the linker writes beside it. mono-watch
 reads the `.text` section from the executable and the function names and
-lengths from the PDB. It tries the PDB path recorded in the executable first,
-then the PDB beside the executable with the same stem (also with `-` written
-as `_`, as Cargo names it), and uses the first one whose GUID matches the
-executable, so a PDB from another build is never read.
+lengths from the PDB. It tries the local PDB path recorded in the
+executable, then the PDB beside it with the same stem (also with `-` written
+as `_`, as Cargo names it). Unreadable or mismatched automatic candidates
+do not stop the search. The PDB must match the executable's GUID and
+linker age. An embedded network or device path is ignored.
 
 A copy of a generic function lives inside the object file of your crate and
 has no public symbol; the PDB names it only in its debug information. Build
@@ -305,6 +306,13 @@ cannot tell which objects are your crate's (an unusual linker), it reads
 every function the PDB names, and stops only if the PDB has no procedure
 records at all. Sizes on Windows are the PDB procedure lengths, cut at the
 next symbol.
+
+CodeView names closures and some implementations with ordinals such as
+`closure$0` and `impl$3`. Inserting or reordering source items can renumber
+them. A comparison can then show an old name removed and a new name
+added even when the code it names did not change. Use the text section
+totals to check overall size and inspect the source or PDB before
+attributing the change to one closure or implementation.
 
 In PowerShell, `show` needs nothing else:
 

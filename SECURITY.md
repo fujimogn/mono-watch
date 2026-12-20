@@ -12,8 +12,9 @@ fixes.
 mono-watch only reads. It reads the executables and records named on its
 command line (`show <FILE>`, `diff <OLD> <NEW>`, which also reads record
 JSON, `track <FILE>`), the base record in `--cache-dir`, and, on Windows, the
-PDB the executable names or the one beside it. It never runs the executable, opens no network
-connection, and starts no other process. `show` and `diff`
+PDB at a local path named by the executable or beside it. Embedded network
+and device paths are ignored. It never runs the executable or starts
+another process. `show` and `diff`
 write nothing. The only files `track` writes are its records: one JSON file
 per commit in `--cache-dir`, and the file given with `--record-out`. A record holds function names, sizes,
 and the build key (`--name`, `--triple`, `--rustc`, `--build-conditions`,

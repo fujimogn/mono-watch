@@ -3,6 +3,8 @@
 # mono-watch
 
 [![Latest release](https://img.shields.io/github/v/release/fujimogn/mono-watch?logo=github&color=brightgreen)](https://github.com/fujimogn/mono-watch/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/mono-watch)](https://crates.io/crates/mono-watch)
+[![docs.rs](https://img.shields.io/docsrs/mono-watch)](https://docs.rs/mono-watch)
 [![MSRV 1.89](https://img.shields.io/badge/MSRV-1.89-orange?logo=rust)](Cargo.toml)
 [![Platform: Linux, macOS and Windows](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-blue)](docs/reference.md#windows)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-yellow)](#license)
@@ -80,7 +82,8 @@ before comparing closure groups.
 
 - `mono-watch diff OLD NEW` compares two executables, two records, or one of
   each. When they were built with another `rustc` or other settings, it
-  still compares and says so.
+  still compares and says so. Use `-` for one input to read a JSON record
+  from stdin.
 - `--format json` prints the whole report as one JSON document, with the
   keys listed in the [reference](docs/reference.md#report-json).
 - `--filter <REGEX>` lists only matching function names, and
@@ -92,7 +95,9 @@ before comparing closure groups.
 mono-watch reads ELF (x86_64 and aarch64 Linux) and Mach-O (arm64 macOS) symbol tables,
 and the PDB beside a Windows executable, directly. No external tool and no
 nightly compiler is needed. Windows needs line tables in the release
-profile; see [Windows](docs/reference.md#windows).
+profile. CodeView assigns numbered names such as `impl$3` and `closure$0`.
+Use the [Windows comparison guidance](docs/reference.md#windows) when
+source edits can renumber them.
 
 ## Keep it at the end of a project check
 
