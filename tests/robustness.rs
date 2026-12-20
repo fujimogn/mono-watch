@@ -21,7 +21,7 @@ impl Rng {
     }
 }
 
-fn real_executable() -> Vec<u8> {
+fn real_executable() -> (Vec<u8>, Option<Vec<u8>>) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("robustness");
     std::fs::create_dir_all(&dir).expect("dir");
     let source = dir.join("app.rs");
@@ -32,18 +32,27 @@ fn real_executable() -> Vec<u8> {
     .expect("source");
     let output = dir.join("app");
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
-    let status = Command::new(rustc)
+    let mut command = Command::new(rustc);
+    if cfg!(windows) {
+        command.args(["-C", "debuginfo=line-tables-only"]);
+    }
+    let status = command
         .args(["-O", "--edition", "2024", "-o"])
         .arg(&output)
         .arg(&source)
         .status()
         .expect("rustc");
     assert!(status.success());
-    std::fs::read(output).expect("read")
+    let pdb = cfg!(windows).then(|| std::fs::read(output.with_extension("pdb")).expect("PDB"));
+    (std::fs::read(output).expect("read"), pdb)
 }
 
-fn check(data: &[u8]) {
-    if let Ok(analysis) = mono_watch::analyze(data) {
+fn check(data: &[u8], pdb: Option<&[u8]>) {
+    let outcome = match pdb {
+        Some(pdb) => mono_watch::analyze_pe(data, pdb),
+        None => mono_watch::analyze(data),
+    };
+    if let Ok(analysis) = outcome {
         assert!(analysis.counted_bytes <= analysis.text_bytes);
         let grouped = analysis
             .groups
@@ -57,12 +66,16 @@ fn check(data: &[u8]) {
 
 #[test]
 fn truncated_and_corrupted_executables_never_panic() {
-    let original = real_executable();
-    check(&original);
+    let (original, pdb) = real_executable();
+    let pdb = pdb.as_deref();
+    if let Some(pdb) = pdb {
+        mono_watch::analyze_pe(&original, pdb).expect("valid fixture pair");
+    }
+    check(&original, pdb);
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     for _ in 0..300 {
         let cut = rng.below(original.len());
-        check(&original[..cut]);
+        check(&original[..cut], pdb);
     }
     for _ in 0..400 {
         let mut data = original.clone();
@@ -76,6 +89,18 @@ fn truncated_and_corrupted_executables_never_panic() {
             };
             data[at] = u8::try_from(rng.next() & 0xff).expect("byte");
         }
-        check(&data);
+        check(&data, pdb);
+    }
+    if let Some(pdb) = pdb {
+        for _ in 0..60 {
+            let cut = rng.below(pdb.len());
+            check(&original, Some(&pdb[..cut]));
+        }
+        for _ in 0..60 {
+            let mut corrupt = pdb.to_vec();
+            let at = rng.below(corrupt.len());
+            corrupt[at] ^= 0xff;
+            check(&original, Some(&corrupt));
+        }
     }
 }

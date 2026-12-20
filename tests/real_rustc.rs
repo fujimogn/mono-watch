@@ -571,19 +571,30 @@ fn main() {
             .iter()
             .filter_map(|group| {
                 let suffix = group.key.strip_prefix(function)?;
-                (suffix.starts_with('{') && !suffix.contains("::"))
-                    .then_some((suffix, group.copies))
+                ((suffix.starts_with('{') || suffix.starts_with("closure$"))
+                    && !suffix.contains("::"))
+                .then_some((suffix, group.copies))
             })
             .collect::<std::collections::BTreeMap<_, _>>()
     };
+    let (first, second) = if cfg!(windows) {
+        ("closure$0", "closure$1")
+    } else {
+        ("{closure#0}", "{closure#1}")
+    };
     assert_eq!(
         groups("app::demo::"),
-        std::collections::BTreeMap::from([("{closure#0}", 1), ("{closure#1}", 1)])
+        std::collections::BTreeMap::from([(first, 1), (second, 1)])
     );
     assert_eq!(
         groups("app::generic::"),
-        std::collections::BTreeMap::from([("{closure#0}", 2)])
+        std::collections::BTreeMap::from([(first, 2)])
     );
+    if cfg!(windows) {
+        // CodeView has its own naming convention; the v0 migration below
+        // applies to records from formats that carry v0 symbol names.
+        return;
+    }
 
     let mut old: serde_json::Value = serde_json::from_str(
         &mono_watch::Record::new(
