@@ -7,6 +7,16 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-20
+
+### Added
+
+- Select crate attribution by the defining trait in `show`, `diff`,
+  and `track` with `--crate-attribution trait` (#19). Default output and
+  saved records keep their existing attribution. See the
+  [migration guide](docs/migrate-to-0-3-1.md).
+- Find the report JSON field reference directly from CLI help (#20).
+
 ## [0.3.0] - 2026-12-20
 
 ### Fixed
@@ -162,7 +172,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/fujimogn/mono-watch/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/fujimogn/mono-watch/compare/v0.2.0...v0.2.1

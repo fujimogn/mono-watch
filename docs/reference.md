@@ -226,10 +226,10 @@ view preserves the recorded crate for ordinary paths and displays unknown
 crates as `?` (class `other`). The selected view drives the crate breakdown,
 scope and change rows. The filter still matches the function key. Saved
 records use the original attribution in both modes.
-Trait mode needs a qualified trait path in the symbol. Spellings that do
-not expose that path in the expected form retain their recorded crate,
-such as legacy `module::<impl Trait for Type>::method` names and
-CodeView-style `impl$N` names.
+Some spellings that do not expose a qualified trait path retain their
+recorded crate, such as legacy `module::<impl Trait for Type>::method`
+names or CodeView-style `impl$N` names. When the trait's crate is unknown,
+as in `<app::Type as Trait>::run`, the report shows `?`.
 
 ### `show` and `diff`
 

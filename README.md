@@ -95,6 +95,20 @@ Inspect a build, compare two builds, or save a baseline for later.
 
 <a name="keep-it-at-the-end-of-a-project-check"></a>
 
+### Attribute methods by trait
+
+If a qualified method appears under a standard-library type, use the
+trait view to see which crate defines its trait. For example, methods of
+Serde's `DeserializeSeed` on `PhantomData` can appear under `serde_core`.
+
+```sh
+mono-watch show target/release/app --crate-attribution trait --format json
+```
+
+You can also select this view with `diff` and `track`. JSON reports include
+`crate_attribution` only when you explicitly select a mode. Run
+`mono-watch --help` for a link to the JSON field reference.
+
 ### Track a build
 
 Run in your Git checkout to save this build. Use `--base` to compare with a
@@ -113,7 +127,7 @@ mono-watch version to compare individual functions.
 
 See the [reference](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/reference.md)
 for report fields and options, or the
-[migration guide](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/migrate-to-0-3.md)
+[migration guide](https://github.com/fujimogn/mono-watch/blob/HEAD/docs/migrate-to-0-3-1.md)
 if your scripts read the JSON.
 
 <a name="read-linux-macos-and-windows-executables-with-no-extra-tool"></a>
