@@ -36,11 +36,11 @@ fn json_round_trips() {
     assert_eq!(back, original);
     let mut wrong = original.to_json();
     wrong["schema"] = 2.into();
-    assert!(Record::from_json(&wrong).is_err());
+    assert!(Record::from_json(wrong).is_err());
     let mut broken = original.to_json();
     broken["counted_bytes"] = 1_001.into();
     assert!(
-        Record::from_json(&broken)
+        Record::from_json(broken)
             .expect_err("counted above text")
             .contains("1001 bytes")
     );
@@ -64,11 +64,11 @@ fn a_record_whose_groups_disagree_with_its_total_is_rejected() {
     let original = record("c", 1_000, &[("a::f", 2, 600), ("a::g", 1, 100)]);
     let mut wrong = original.to_json();
     wrong["groups"][0]["bytes"] = 601.into();
-    assert!(Record::from_json(&wrong).is_err());
+    assert!(Record::from_json(wrong).is_err());
     let mut huge = original.to_json();
     huge["groups"][0]["bytes"] = u64::MAX.into();
     huge["groups"][1]["bytes"] = u64::MAX.into();
-    assert!(Record::from_json(&huge).is_err());
+    assert!(Record::from_json(huge).is_err());
 }
 
 #[test]

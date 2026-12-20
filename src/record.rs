@@ -166,34 +166,34 @@ impl Record {
         let value: Value = serde_json::from_str(text).map_err(|error| {
             Error::new(ErrorKind::Record, "record is not valid JSON").with_source(error)
         })?;
-        Self::from_json(&value).map_err(|reason| Error::new(ErrorKind::Record, reason))
+        Self::from_json(value).map_err(|reason| Error::new(ErrorKind::Record, reason))
     }
 
-    fn from_json(value: &Value) -> Result<Self, String> {
+    fn from_json(mut value: Value) -> Result<Self, String> {
         if value["schema"].as_u64() != Some(SCHEMA) {
             return Err("record schema is not 1".to_owned());
         }
-        let text = |key: &str| {
-            value[key]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("record has no {key}"))
-        };
+        let take_text =
+            |value: &mut Value, key: &str, kind: &str| match value.get_mut(key).map(Value::take) {
+                Some(Value::String(text)) => Ok(text),
+                _ => Err(format!("{kind} has no {key}")),
+            };
         let number = |v: &Value, key: &str| {
             v[key]
                 .as_u64()
                 .ok_or_else(|| format!("record has no {key}"))
         };
-        let groups = value["groups"]
-            .as_array()
-            .ok_or("record has no groups")?
-            .iter()
-            .map(|g| {
+        let Some(Value::Array(groups)) = value.get_mut("groups").map(Value::take) else {
+            return Err("record has no groups".to_owned());
+        };
+        let groups = groups
+            .into_iter()
+            .map(|mut g| {
                 Ok(Group {
-                    key: g["key"].as_str().ok_or("group has no key")?.to_owned(),
-                    crate_name: g["crate"].as_str().ok_or("group has no crate")?.to_owned(),
-                    copies: number(g, "copies")?,
-                    bytes: number(g, "bytes")?,
+                    key: take_text(&mut g, "key", "group")?,
+                    crate_name: take_text(&mut g, "crate", "group")?,
+                    copies: number(&g, "copies")?,
+                    bytes: number(&g, "bytes")?,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -204,8 +204,8 @@ impl Record {
             }
         }
         let (text_bytes, counted_bytes) = (
-            number(value, "text_bytes")?,
-            number(value, "counted_bytes")?,
+            number(&value, "text_bytes")?,
+            number(&value, "counted_bytes")?,
         );
         if counted_bytes > text_bytes {
             return Err(format!(
@@ -223,17 +223,17 @@ impl Record {
         }
         Ok(Self {
             conditions: Conditions {
-                name: text("name")?,
-                triple: text("triple")?,
-                rustc: text("rustc")?,
-                build_conditions: text("build_conditions")?,
+                name: take_text(&mut value, "name", "record")?,
+                triple: take_text(&mut value, "triple", "record")?,
+                rustc: take_text(&mut value, "rustc", "record")?,
+                build_conditions: take_text(&mut value, "build_conditions", "record")?,
             },
-            commit: text("head")?,
+            commit: take_text(&mut value, "head", "record")?,
             analysis: Analysis {
-                section: text("section")?,
+                section: take_text(&mut value, "section", "record")?,
                 size_source: None,
                 text_bytes,
-                file_bytes: number(value, "file_bytes")?,
+                file_bytes: number(&value, "file_bytes")?,
                 counted_bytes,
                 groups,
             },
