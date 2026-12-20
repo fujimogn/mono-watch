@@ -156,6 +156,15 @@ impl Record {
         write_atomic(path, &self.to_json_string())
     }
 
+    /// Serializes once and writes the same record to each path atomically.
+    /// Each destination is attempted independently, and its result is
+    /// returned in input order.
+    #[must_use]
+    pub fn write_to_paths<const N: usize>(&self, paths: [&Path; N]) -> [Result<(), Error>; N] {
+        let text = self.to_json_string();
+        paths.map(|path| write_atomic(path, &text))
+    }
+
     /// Reads a record JSON (schema 1), as [`Record::to_json_string`] writes
     /// it and 0.1 wrote it.
     ///

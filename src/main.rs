@@ -211,14 +211,20 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         .map(|commit| (commit, cache.load(&head.conditions, commit)));
     // Writing is a side effect of the report; a failure is noted in it.
     let mut notes = Vec::new();
-    if track.record
-        && let Err(reason) = cache.store(&head)
-    {
+    let (saved, written) = match (track.record, track.record_out.as_deref()) {
+        (true, Some(path)) => {
+            let cached = cache.path(&head.conditions, &head.commit);
+            let [saved, written] = head.write_to_paths([&cached, path]);
+            (saved, written)
+        }
+        (true, None) => (cache.store(&head).map(|_| ()), Ok(())),
+        (false, Some(path)) => (Ok(()), head.write_to(path)),
+        (false, None) => (Ok(()), Ok(())),
+    };
+    if let Err(reason) = saved {
         notes.push(format!("  note: record not saved: {}\n", reason.report()));
     }
-    if let Some(path) = &track.record_out
-        && let Err(reason) = head.write_to(path)
-    {
+    if let Err(reason) = written {
         notes.push(format!("  note: record not written: {}\n", reason.report()));
     }
     let comparison;
