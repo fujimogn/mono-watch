@@ -720,3 +720,18 @@ fn report_escapes_control_characters_in_symbol_names() {
         serde_json::from_str(&super::render_json(&head, Base::NotGiven, &options)).unwrap();
     assert_eq!(json["groups"][0]["key"], "a::\u{1b}[31m\n行");
 }
+
+#[test]
+fn numeric_date_labels_are_not_shortened_as_hashes() {
+    let report = render_text(
+        &record("release", 100, &[("a::f", 1, 10)]),
+        Base::Missing {
+            commit: "20261220093000",
+        },
+        &options(&[]),
+    );
+    assert!(
+        report.contains("base: missing (20261220093000)"),
+        "{report}"
+    );
+}

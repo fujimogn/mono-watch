@@ -454,7 +454,9 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
 
 /// The first 9 digits of a commit hash; any other label stays whole.
 fn short(commit: &str) -> &str {
-    if commit.len() > 9 && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let looks_like_hash =
+        matches!(commit.len(), 40 | 64) || commit.bytes().any(|byte| byte.is_ascii_alphabetic());
+    if commit.len() > 9 && looks_like_hash && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         &commit[..9]
     } else {
         commit
