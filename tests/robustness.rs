@@ -2,14 +2,14 @@
 //! The inputs come from a fixed pseudo-random sequence, so a failure always
 //! reproduces.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[path = "../src/test_support/rng.rs"]
 mod rng;
 use rng::Rng;
 
-fn real_executable() -> (Vec<u8>, Option<Vec<u8>>) {
+fn real_executable() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("robustness");
     std::fs::create_dir_all(&dir).expect("dir");
     let source = dir.join("app.rs");
@@ -31,8 +31,7 @@ fn real_executable() -> (Vec<u8>, Option<Vec<u8>>) {
         .status()
         .expect("rustc");
     assert!(status.success());
-    let pdb = cfg!(windows).then(|| std::fs::read(output.with_extension("pdb")).expect("PDB"));
-    (std::fs::read(output).expect("read"), pdb)
+    output
 }
 
 fn check(data: &[u8], pdb: Option<&[u8]>) {
@@ -54,10 +53,24 @@ fn check(data: &[u8], pdb: Option<&[u8]>) {
 
 #[test]
 fn truncated_and_corrupted_executables_never_panic() {
-    let (original, pdb) = real_executable();
+    let executable = real_executable();
+    let original = std::fs::read(&executable).expect("read executable");
+    let pdb = cfg!(windows).then(|| std::fs::read(executable.with_extension("pdb")).expect("PDB"));
     let pdb = pdb.as_deref();
     if let Some(pdb) = pdb {
         mono_watch::analyze_pe(&original, pdb).expect("valid fixture pair");
+        let truncated = &pdb[..8];
+        let path = executable.with_extension("truncated.pdb");
+        std::fs::write(&path, truncated).expect("write truncated PDB");
+        let mut options = mono_watch::ReadOptions::default();
+        options.pdb = Some(path.clone());
+        let from_file =
+            mono_watch::analyze_file(&executable, &options).expect_err("truncated PDB file");
+        let from_bytes =
+            mono_watch::analyze_pe(&original, truncated).expect_err("truncated PDB bytes");
+        assert_eq!(from_file.kind(), mono_watch::ErrorKind::Pdb);
+        assert_eq!(from_file.path(), Some(path.as_path()));
+        assert_eq!(from_file.report(), from_bytes.report());
     }
     check(&original, pdb);
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

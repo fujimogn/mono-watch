@@ -1,4 +1,5 @@
 //! The exact CLI output of the public 0.2.1 release, including JSON key order.
+//! For an intentional change, capture the same cases on the approved binary and review the fixture diff.
 
 use std::collections::BTreeMap;
 use std::fs;
