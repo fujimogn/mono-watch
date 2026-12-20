@@ -1,105 +1,132 @@
 {
   "schema_version": 1,
-  "diagram_type": "workflow",
+  "diagram_type": "architecture",
   "meta": {
     "title": "One function, five copies",
     "output": "flow.html",
-    "quality_profile": "showcase"
+    "quality_profile": "showcase",
+    "viewBox": [
+      720,
+      418
+    ]
   },
-  "lanes": [
-    {
-      "id": "source",
-      "label": "Rust source"
-    },
-    {
-      "id": "binary",
-      "label": "Copies in the executable"
-    },
-    {
-      "id": "report",
-      "label": "Group in mono-watch"
-    }
-  ],
-  "phases": [],
-  "groups": [],
-  "mainPath": [
-    "describe",
-    "f64",
-    "total"
-  ],
-  "nodes": [
+  "components": [
     {
       "id": "describe",
-      "lane": "source",
-      "col": 2,
       "type": "backend",
       "label": "describe<T>",
       "sublabel": "one generic function",
-      "width": 180
+      "pos": [
+        265,
+        54
+      ],
+      "size": [
+        190,
+        50
+      ]
     },
     {
       "id": "u8",
-      "lane": "binary",
-      "col": 0,
       "type": "external",
       "label": "u8",
       "sublabel": "401 B",
-      "width": 72
+      "pos": [
+        66,
+        174
+      ],
+      "size": [
+        100,
+        50
+      ]
     },
     {
       "id": "u32",
-      "lane": "binary",
-      "col": 1,
       "type": "external",
       "label": "u32",
       "sublabel": "407 B",
-      "width": 72
+      "pos": [
+        188,
+        174
+      ],
+      "size": [
+        100,
+        50
+      ]
     },
     {
       "id": "f64",
-      "lane": "binary",
-      "col": 2,
       "type": "external",
       "label": "f64",
       "sublabel": "407 B",
-      "width": 72
+      "pos": [
+        310,
+        174
+      ],
+      "size": [
+        100,
+        50
+      ]
     },
     {
       "id": "str",
-      "lane": "binary",
-      "col": 3,
       "type": "external",
       "label": "&str",
       "sublabel": "407 B",
-      "width": 82
+      "pos": [
+        432,
+        174
+      ],
+      "size": [
+        100,
+        50
+      ]
     },
     {
       "id": "tuple",
-      "lane": "binary",
-      "col": 5,
       "type": "external",
       "label": "(u8, char)",
       "sublabel": "407 B",
-      "width": 108
+      "pos": [
+        554,
+        174
+      ],
+      "size": [
+        100,
+        50
+      ]
     },
     {
       "id": "total",
-      "lane": "report",
-      "col": 2,
       "type": "frontend",
       "label": "app::describe",
       "sublabel": "5 copies · 2,029 B total",
-      "width": 180
+      "pos": [
+        265,
+        294
+      ],
+      "size": [
+        190,
+        50
+      ]
     }
   ],
-  "edges": [
+  "connections": [
     {
       "id": "emit-u8",
       "from": "describe",
       "to": "u8",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          145
+        ],
+        [
+          116,
+          145
+        ]
+      ]
     },
     {
       "id": "emit-u32",
@@ -107,7 +134,16 @@
       "to": "u32",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          145
+        ],
+        [
+          238,
+          145
+        ]
+      ]
     },
     {
       "id": "emit-f64",
@@ -115,7 +151,16 @@
       "to": "f64",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          145
+        ],
+        [
+          360,
+          145
+        ]
+      ]
     },
     {
       "id": "emit-str",
@@ -123,7 +168,16 @@
       "to": "str",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          145
+        ],
+        [
+          482,
+          145
+        ]
+      ]
     },
     {
       "id": "emit-tuple",
@@ -131,7 +185,16 @@
       "to": "tuple",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          145
+        ],
+        [
+          604,
+          145
+        ]
+      ]
     },
     {
       "id": "sum-u8",
@@ -139,7 +202,16 @@
       "to": "total",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          116,
+          255
+        ],
+        [
+          360,
+          255
+        ]
+      ]
     },
     {
       "id": "sum-u32",
@@ -147,7 +219,16 @@
       "to": "total",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          238,
+          255
+        ],
+        [
+          360,
+          255
+        ]
+      ]
     },
     {
       "id": "sum-f64",
@@ -155,7 +236,16 @@
       "to": "total",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          360,
+          255
+        ],
+        [
+          360,
+          255
+        ]
+      ]
     },
     {
       "id": "sum-str",
@@ -163,7 +253,16 @@
       "to": "total",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          482,
+          255
+        ],
+        [
+          360,
+          255
+        ]
+      ]
     },
     {
       "id": "sum-tuple",
@@ -171,7 +270,16 @@
       "to": "total",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "drop"
+      "via": [
+        [
+          604,
+          255
+        ],
+        [
+          360,
+          255
+        ]
+      ]
     }
   ],
   "cards": []
