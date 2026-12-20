@@ -8,7 +8,9 @@ use std::collections::btree_map::Entry;
 use object::{BinaryFormat, Object, ObjectSection};
 use pdb2::FallibleIterator;
 
-use super::{SizeSource, Symbol, TO_NEXT_SYMBOL, TextSection, counted_functions};
+use super::{
+    SizeSource, Symbol, TO_NEXT_SYMBOL, TextSection, counted_functions, parse_object, section_end,
+};
 use crate::error::{Error, ErrorKind};
 
 const TEXT: &str = ".text";
@@ -123,9 +125,13 @@ fn pdb_error(error: pdb2::Error) -> Error {
     Error::new(ErrorKind::Pdb, "cannot read the PDB").with_source(error)
 }
 
-fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
-    object::File::parse(image)
-        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))
+type Pdb<'a> = pdb2::PDB<'a, PdbSource<'a>>;
+type Symbols = BTreeMap<u64, PdbSymbol>;
+
+struct PeText {
+    image_base: u64,
+    rvas: std::ops::Range<u64>,
+    size: u64,
 }
 
 /// Lists the counted functions of the `.text` section. Each PDB procedure
@@ -134,11 +140,12 @@ fn parse(image: &[u8]) -> Result<object::File<'_>, Error> {
 /// symbol. A monomorphized copy is internal to its object file and has no
 /// public symbol, so the executable must be built with debug information
 /// (`-C debuginfo=line-tables-only` or more) for the PDB to name it.
+/// Returns `Ok(None)` when the PDB belongs to another linked build.
 pub(super) fn text_section(
     image: &[u8],
     pdb: PdbSource<'_>,
 ) -> Result<Option<TextSection<'static>>, Error> {
-    let file = parse(image)?;
+    let file = parse_object(image)?;
     if file.format() != BinaryFormat::Pe {
         return Err(Error::new(
             ErrorKind::Parse,
@@ -146,6 +153,25 @@ pub(super) fn text_section(
         ));
     }
     let codeview = codeview(&file)?;
+    let text = pe_text(&file)?;
+    let mut pdb = pdb2::PDB::open(pdb).map_err(pdb_error)?;
+    let Some(debug) = matching_debug_information(&mut pdb, &codeview)? else {
+        return Ok(None);
+    };
+    let addresses = pdb.address_map().map_err(pdb_error)?;
+
+    let absolute_end = text.image_base.checked_add(text.rvas.end).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Parse,
+            "PE text address runs past the end of the address space",
+        )
+    })?;
+    let mut symbols = read_procedures(&mut pdb, &debug, &addresses, &text.rvas)?;
+    read_publics(&mut pdb, &addresses, &text.rvas, &mut symbols)?;
+    finish_text(symbols, text.image_base, text.size, absolute_end).map(Some)
+}
+
+fn pe_text(file: &object::File<'_>) -> Result<PeText, Error> {
     let section = file
         .sections()
         .find(|s| s.name() == Ok(TEXT))
@@ -158,14 +184,18 @@ pub(super) fn text_section(
         )
     })?;
     let size = section.size();
-    let end = start.checked_add(size).ok_or_else(|| {
-        Error::new(
-            ErrorKind::Parse,
-            format!("{TEXT} section runs past the end of the address space"),
-        )
-    })?;
+    let end = section_end(TEXT, start, size)?;
+    Ok(PeText {
+        image_base: base,
+        rvas: start..end,
+        size,
+    })
+}
 
-    let mut pdb = pdb2::PDB::open(pdb).map_err(pdb_error)?;
+fn matching_debug_information<'a>(
+    pdb: &mut Pdb<'a>,
+    codeview: &object::CodeView<'_>,
+) -> Result<Option<pdb2::DebugInformation<'a>>, Error> {
     let information = pdb.pdb_information().map_err(pdb_error)?;
     let (guid, info_age) = (information.guid.to_bytes_le(), information.age);
     if guid != codeview.guid() {
@@ -180,15 +210,15 @@ pub(super) fn text_section(
     {
         return Ok(None);
     }
-    let addresses = pdb.address_map().map_err(pdb_error)?;
+    Ok(Some(debug))
+}
 
-    let absolute_end = base.checked_add(end).ok_or_else(|| {
-        Error::new(
-            ErrorKind::Parse,
-            "PE text address runs past the end of the address space",
-        )
-    })?;
-    let inside = |rva: u64| (start..end).contains(&rva);
+fn read_procedures(
+    pdb: &mut Pdb<'_>,
+    debug: &pdb2::DebugInformation<'_>,
+    addresses: &pdb2::AddressMap<'_>,
+    rvas: &std::ops::Range<u64>,
+) -> Result<Symbols, Error> {
     let mut found = BTreeMap::new();
     let mut modules = debug.modules().map_err(pdb_error)?;
     // The executable's own crate is linked as rustc objects directly, its
@@ -211,8 +241,8 @@ pub(super) fn text_section(
             // parsing so only procedures are.
             if PROCEDURE_KINDS.contains(&symbol.raw_kind())
                 && let Ok(pdb2::SymbolData::Procedure(procedure)) = symbol.parse()
-                && let Some(rva) = procedure.offset.to_rva(&addresses)
-                && inside(u64::from(rva.0))
+                && let Some(rva) = procedure.offset.to_rva(addresses)
+                && rvas.contains(&u64::from(rva.0))
             {
                 own_procedures += usize::from(own);
                 all_procedures += 1;
@@ -227,13 +257,22 @@ pub(super) fn text_section(
     if let Some(reason) = missing_debug_information(own_objects, own_procedures, all_procedures) {
         return Err(Error::new(ErrorKind::Pdb, reason));
     }
+    Ok(found)
+}
+
+fn read_publics(
+    pdb: &mut Pdb<'_>,
+    addresses: &pdb2::AddressMap<'_>,
+    rvas: &std::ops::Range<u64>,
+    found: &mut Symbols,
+) -> Result<(), Error> {
     let globals = pdb.global_symbols().map_err(pdb_error)?;
     let mut iter = globals.iter();
     while let Some(symbol) = iter.next().map_err(pdb_error)? {
         if PUBLIC_KINDS.contains(&symbol.raw_kind())
             && let Ok(pdb2::SymbolData::Public(public)) = symbol.parse()
-            && let Some(rva) = public.offset.to_rva(&addresses)
-            && inside(u64::from(rva.0))
+            && let Some(rva) = public.offset.to_rva(addresses)
+            && rvas.contains(&u64::from(rva.0))
         {
             keep_symbol(
                 found.entry(u64::from(rva.0)),
@@ -244,6 +283,15 @@ pub(super) fn text_section(
             );
         }
     }
+    Ok(())
+}
+
+fn finish_text(
+    found: Symbols,
+    image_base: u64,
+    size: u64,
+    absolute_end: u64,
+) -> Result<TextSection<'static>, Error> {
     let symbols = found
         .into_iter()
         .map(|(rva, PdbSymbol { name, kind })| {
@@ -253,14 +301,14 @@ pub(super) fn text_section(
                 name
             };
             Symbol {
-                address: base + rva,
+                address: image_base + rva,
                 length: kind.length(),
                 name: Cow::Owned(name),
                 is_function: kind.is_function(),
             }
         })
         .collect();
-    counted_functions(symbols, TEXT, SizeSource::PdbLength, size, absolute_end).map(Some)
+    counted_functions(symbols, TEXT, SizeSource::PdbLength, size, absolute_end)
 }
 
 #[derive(Clone, Copy)]

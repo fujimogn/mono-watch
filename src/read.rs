@@ -38,12 +38,7 @@ pub fn analyze_pe(image: &[u8], pdb: &[u8]) -> Result<Analysis, Error> {
 }
 
 fn analyze_pe_source(image: &[u8], pdb: pe::PdbSource<'_>) -> Result<Analysis, Error> {
-    let section = pe::text_section(image, pdb)?.ok_or_else(|| {
-        Error::new(
-            ErrorKind::Pdb,
-            "the PDB is not the one this executable was linked with",
-        )
-    })?;
+    let section = pe::text_section(image, pdb)?.ok_or_else(pdb_mismatch)?;
     Ok(group_functions(section, image.len() as u64))
 }
 
@@ -58,8 +53,7 @@ fn analyze_pe_source(image: &[u8], pdb: pe::PdbSource<'_>) -> Result<Analysis, E
 /// As [`analyze_pe`], and when a file cannot be read, the PDB is missing, or
 /// a PDB is given for an executable that is not a PE file.
 pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {
-    let read = |path: &Path| std::fs::read(path).map_err(|e| Error::io("read", path, e));
-    let data = read(binary)?;
+    let data = std::fs::read(binary).map_err(|error| Error::io("read", binary, error))?;
     let Some(named) = pe::pdb_path(&data)? else {
         if let Some(pdb) = &options.pdb {
             return Err(Error::new(
@@ -73,22 +67,36 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
         }
         return analyze(&data);
     };
-    if let Some(path) = &options.pdb {
-        let pdb = std::fs::read(path).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                Error::new(
-                    ErrorKind::Pdb,
-                    format!("cannot find the PDB {}", path.display()),
-                )
-            } else {
-                Error::io("read", path, error)
-            }
-        })?;
-        return analyze_pe_source(&data, pe::PdbSource::owned(pdb))
-            .map_err(|error| error.with_path(path));
+    match &options.pdb {
+        Some(path) => read_explicit_pdb(&data, path),
+        None => read_discovered_pdb(&data, binary, &named),
     }
+}
+
+fn pdb_mismatch() -> Error {
+    Error::new(
+        ErrorKind::Pdb,
+        "the PDB is not the one this executable was linked with",
+    )
+}
+
+fn read_explicit_pdb(data: &[u8], path: &Path) -> Result<Analysis, Error> {
+    let pdb = std::fs::read(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Error::new(
+                ErrorKind::Pdb,
+                format!("cannot find the PDB {}", path.display()),
+            )
+        } else {
+            Error::io("read", path, error)
+        }
+    })?;
+    analyze_pe_source(data, pe::PdbSource::owned(pdb)).map_err(|error| error.with_path(path))
+}
+
+fn read_discovered_pdb(data: &[u8], binary: &Path, named: &str) -> Result<Analysis, Error> {
     let mut failure = None;
-    for path in pdb_candidates(&named, binary) {
+    for path in pdb_candidates(named, binary) {
         let candidate = std::fs::metadata(&path).and_then(|metadata| {
             if metadata.is_file() {
                 std::fs::read(&path).map(Some)
@@ -105,12 +113,9 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
                 continue;
             }
         };
-        let error = match pe::text_section(&data, pe::PdbSource::owned(pdb)) {
+        let error = match pe::text_section(data, pe::PdbSource::owned(pdb)) {
             Ok(Some(section)) => return Ok(group_functions(section, data.len() as u64)),
-            Ok(None) => Error::new(
-                ErrorKind::Pdb,
-                "the PDB is not the one this executable was linked with",
-            ),
+            Ok(None) => pdb_mismatch(),
             Err(error) => error,
         };
         failure.get_or_insert_with(|| error.with_path(&path));
@@ -148,6 +153,20 @@ pub(crate) fn pe_pdb_path(data: &[u8]) -> Result<Option<String>, Error> {
     pe::pdb_path(data)
 }
 
+fn parse_object(data: &[u8]) -> Result<object::File<'_>, Error> {
+    object::File::parse(data)
+        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))
+}
+
+fn section_end(name: &str, start: u64, size: u64) -> Result<u64, Error> {
+    start.checked_add(size).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Parse,
+            format!("{name} section runs past the end of the address space"),
+        )
+    })
+}
+
 /// A name and a possible function boundary in a text section.
 struct Symbol<'a> {
     address: u64,
@@ -169,8 +188,7 @@ const TO_NEXT_SYMBOL: u64 = u64::MAX;
 /// # Errors
 /// See [`analyze`].
 pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
-    let file = object::File::parse(data)
-        .map_err(|error| Error::new(ErrorKind::Parse, "cannot parse").with_source(error))?;
+    let file = parse_object(data)?;
     let format = file.format();
     let (wanted, size_source) = match format {
         BinaryFormat::MachO => ("__text", SizeSource::NextSymbol),
@@ -190,12 +208,7 @@ pub(crate) fn text_section(data: &[u8]) -> Result<TextSection<'_>, Error> {
         })
         .ok_or_else(|| Error::new(ErrorKind::NoTextSection, format!("no {wanted} section")))?;
     let (index, start, size) = (section.index(), section.address(), section.size());
-    let end = start.checked_add(size).ok_or_else(|| {
-        Error::new(
-            ErrorKind::Parse,
-            format!("{wanted} section runs past the end of the address space"),
-        )
-    })?;
+    let end = section_end(wanted, start, size)?;
 
     let mut symbols = Vec::new();
     for symbol in file.symbols() {
