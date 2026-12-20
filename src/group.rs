@@ -191,76 +191,114 @@ struct Frame {
     qualified: bool,
 }
 
-/// Writes `name` without its type argument lists to `out`.
-///
-/// One pass with an explicit stack, so deep nesting costs no call stack.
-/// Each open `<A ...>` that is not a type argument list is written as it is
-/// and gets a frame; when it closes it is kept as `<A as B>` or the `<` is
-/// taken out again, leaving `A`. A frame's text is the output after its `<`.
-/// All delimiters are ASCII, so the scan is over bytes and copies whole
-/// characters.
+/// Writes the name without its type argument lists. Unqualified opening
+/// brackets are marked in place and removed together, so closing deeply
+/// nested frames never moves their text repeatedly.
 fn strip_type_arguments(name: &str, out: &mut String, frames: &mut Vec<Frame>) {
     out.clear();
     frames.clear();
-    let bytes = name.as_bytes();
-    let arrow = |at: usize| at > 0 && bytes[at - 1] == b'-';
-    let mut i = 0;
-    while i < bytes.len() {
+    if !name.contains('<') {
+        out.push_str(name);
+        return;
+    }
+    const OMIT: u8 = 0xff; // Cannot appear in UTF-8.
+    let mut output = std::mem::take(out).into_bytes();
+    let source = name.as_bytes();
+    let ends_with = |text: &[u8], suffix: &[u8]| {
+        text.iter()
+            .rev()
+            .copied()
+            .filter(|&byte| byte != OMIT)
+            .zip(suffix.iter().rev())
+            .take_while(|(byte, expected)| byte == *expected)
+            .count()
+            == suffix.len()
+    };
+    let mut skipped = false;
+    let mut at = 0;
+    while at < source.len() {
         let text_start = frames.last().map_or(0, |frame| frame.open + 1);
-        match bytes[i] {
+        match source[at] {
             b'<' => {
-                let text = &out[text_start..];
-                let arguments = text.ends_with("::")
-                    || text
-                        .chars()
-                        .next_back()
-                        .is_some_and(|p| p.is_alphanumeric() || matches!(p, '_' | '>' | ']' | '}'));
-                if arguments {
-                    let Some(end) = argument_end(bytes, i) else {
-                        out.push_str(&name[i..]);
+                let text = &output[text_start..];
+                let turbofish = ends_with(text, b"::");
+                let last = text.iter().rposition(|&byte| byte != OMIT).and_then(|i| {
+                    // An erased ASCII bracket never splits a UTF-8 code point.
+                    let start = text[..=i].iter().rposition(|&byte| byte & 0xc0 != 0x80)?;
+                    std::str::from_utf8(&text[start..=i]).ok()?.chars().next()
+                });
+                if turbofish
+                    || last.is_some_and(|ch| {
+                        ch.is_alphanumeric() || matches!(ch, '_' | '>' | ']' | '}')
+                    })
+                {
+                    let Some(end) = argument_end(source, at) else {
+                        output.extend_from_slice(&source[at..]);
                         break;
                     };
-                    if text.ends_with("::") {
-                        out.truncate(out.len() - 2);
+                    if turbofish {
+                        let colon = text
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .filter(|&(_, &byte)| byte != OMIT)
+                            .nth(1)
+                            .expect("two trailing colons")
+                            .0;
+                        output.truncate(text_start + colon);
                     }
-                    i = end + 1;
+                    at = end + 1;
                     continue;
                 }
                 frames.push(Frame {
-                    open: out.len(),
+                    open: output.len(),
                     qualified: false,
                 });
-                out.push('<');
-                i += 1;
+                output.push(b'<');
+                at += 1;
             }
-            b'>' if !arrow(i) && !frames.is_empty() => {
-                let frame = frames.pop().expect("a frame is open");
-                if frame.qualified {
-                    out.push('>');
+            b'>' => {
+                if at > 0 && source[at - 1] == b'-' {
+                    output.push(b'>');
+                } else if let Some(frame) = frames.pop() {
+                    if frame.qualified {
+                        output.push(b'>');
+                    } else if output.len() == frame.open + 1 {
+                        output.pop();
+                    } else {
+                        output[frame.open] = OMIT;
+                        skipped = true;
+                    }
                 } else {
-                    out.remove(frame.open);
+                    output.push(b'>');
                 }
-                i += 1;
+                at += 1;
             }
-            byte => {
-                let width = match byte {
-                    0x00..=0x7f => 1,
-                    0xf0..=0xff => 4,
-                    0xe0..=0xef => 3,
-                    _ => 2,
-                };
-                out.push_str(&name[i..i + width]);
-                i += width;
-                if byte == b' '
-                    && out[text_start..].ends_with(" as ")
-                    && let Some(frame) = frames.last_mut()
+            _ => {
+                let end = source[at..]
+                    .iter()
+                    .position(|&byte| matches!(byte, b'<' | b'>'))
+                    .map_or(source.len(), |offset| at + offset);
+                let text = &source[at..end];
+                if let Some(frame) = frames.last_mut()
+                    && !frame.qualified
                 {
-                    frame.qualified = true;
+                    let marker = b" as ";
+                    frame.qualified = text.windows(marker.len()).any(|window| window == marker)
+                        || (1..marker.len()).any(|prefix| {
+                            text.starts_with(&marker[prefix..])
+                                && ends_with(&output[text_start..], &marker[..prefix])
+                        });
                 }
+                output.extend_from_slice(text);
+                at = end;
             }
         }
     }
-    // Unclosed frames keep their `<`, as they were written.
+    if skipped {
+        output.retain(|&byte| byte != OMIT);
+    }
+    *out = String::from_utf8(output).expect("copies only whole UTF-8 characters");
 }
 
 /// Index of the `>` that closes the type argument list opened at `open`.

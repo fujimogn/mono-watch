@@ -69,6 +69,12 @@ fn type_arguments_are_removed_with_nesting_and_arrows() {
         "<&mut a::S as b::Tr>::go"
     );
     assert_eq!(normalize("<a::S<u8>>::new"), "a::S::new");
+    assert_eq!(normalize("a::<>::f"), "a::f");
+    assert_eq!(normalize("a:<:><u8>"), "a");
+    assert_eq!(
+        normalize("<m::A <as> core::Trait>::f"),
+        "<m::A as core::Trait>::f"
+    );
 }
 
 #[test]
