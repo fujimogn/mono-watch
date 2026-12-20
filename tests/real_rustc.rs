@@ -723,3 +723,34 @@ fn pe_requires_the_age_of_the_original_link_in_addition_to_its_guid() {
     let error = mono_watch::analyze_pe(&image, &pdb_bytes).expect_err("different link age");
     assert_eq!(error.kind(), mono_watch::ErrorKind::Pdb);
 }
+
+#[test]
+fn diff_reads_a_record_from_stdin() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let dir = scratch("diff-stdin");
+    let binary = build(&dir, "app", PROGRAM);
+    let analysis = mono_watch::analyze_file(&binary, &mono_watch::ReadOptions::default()).unwrap();
+    let record = mono_watch::Record::new(
+        mono_watch::Conditions::new("app", "", "", ""),
+        "base",
+        analysis,
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mono-watch"))
+        .args(["diff", "-", binary.to_str().unwrap(), "--format", "json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // More than one read buffer of leading whitespace is valid JSON.
+    let mut stdin = child.stdin.take().unwrap();
+    let sent =
+        stdin.write_all(format!("{}{}", " ".repeat(10_000), record.to_json_string()).as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    sent.unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["changes"], serde_json::json!([]));
+}

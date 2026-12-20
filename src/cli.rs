@@ -253,6 +253,9 @@ pub fn parse(mut raw: impl Iterator<Item = OsString>) -> Result<Request, UsageEr
             parsed.positional.len()
         )));
     }
+    if command == "diff" && parsed.positional.iter().all(|path| path == "-") {
+        return Err(fail("diff can read only one record from stdin".to_owned()));
+    }
     let mut path = |key| parsed.values.remove(key).map(PathBuf::from);
     let (pdb, pdb_old, pdb_new) = (path("pdb"), path("pdb-old"), path("pdb-new"));
     let (cache_dir, record_out) = (path("cache-dir"), path("record-out"));

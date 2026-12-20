@@ -7,7 +7,7 @@
 //! on stderr (a usage error adds a pointer to `--help`). A record that
 //! cannot be written is a note in the report, not a failure.
 
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -117,26 +117,34 @@ fn failure(path: &Path, error: &Error) -> Failure {
     (path.display().to_string(), error.report())
 }
 
-/// A record JSON (its first byte that is not white space is `{`) or an
-/// executable.
+/// A record JSON or an executable. Open a record source just once, including
+/// when it is a pipe. A literal "-" reads a record from standard input.
 fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
-    let io = |error: std::io::Error| {
+    let io = |error: io::Error| {
         (
             path.display().to_string(),
             format!("cannot read {}: {error}", path.display()),
         )
     };
-    let mut head = [0u8; 64];
-    let mut file = std::fs::File::open(path).map_err(io)?;
-    let length = file.read(&mut head).map_err(io)?;
-    let is_json = head[..length]
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|&b| b == b'{');
-    if !is_json {
-        return executable(path, pdb);
+    let mut text = String::new();
+    if path == Path::new("-") {
+        io::stdin().lock().read_to_string(&mut text).map_err(io)?;
+    } else {
+        let mut input = io::BufReader::new(std::fs::File::open(path).map_err(io)?);
+        loop {
+            let bytes = input.fill_buf().map_err(io)?;
+            match bytes.iter().find(|byte| !byte.is_ascii_whitespace()) {
+                Some(b'{') => break,
+                Some(_) => return executable(path, pdb),
+                None if bytes.is_empty() => return executable(path, pdb),
+                None => {
+                    let consumed = bytes.len();
+                    input.consume(consumed);
+                }
+            }
+        }
+        input.read_to_string(&mut text).map_err(io)?;
     }
-    let text = std::fs::read_to_string(path).map_err(io)?;
     Record::from_json_str(&text).map_err(|e| failure(path, &e))
 }
 
