@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use object::{BinaryFormat, Object, ObjectSection};
 use pdb2::FallibleIterator;
@@ -147,10 +148,12 @@ pub(super) fn text_section(
             {
                 own_procedures += usize::from(own);
                 all_procedures += 1;
-                let name = turbofish(&procedure.name.to_string());
-                found
-                    .entry(u64::from(rva.0))
-                    .or_insert((u64::from(procedure.len), name, true));
+                keep_symbol(
+                    found.entry(u64::from(rva.0)),
+                    u64::from(procedure.len),
+                    procedure.name,
+                    true,
+                );
             }
         }
     }
@@ -165,18 +168,53 @@ pub(super) fn text_section(
             && let Some(rva) = public.offset.to_rva(&addresses)
             && inside(u64::from(rva.0))
         {
-            found.entry(u64::from(rva.0)).or_insert((
+            keep_symbol(
+                found.entry(u64::from(rva.0)),
                 u64::MAX,
-                public.name.to_string().into_owned(),
+                public.name,
                 public.function || public.code,
-            ));
+            );
         }
     }
     let symbols = found
         .into_iter()
-        .map(|(rva, (length, name, function))| (base + rva, length, Cow::Owned(name), function))
+        .map(|(rva, (length, name, function))| {
+            let name = if length != u64::MAX && name.contains('<') {
+                turbofish(&name)
+            } else {
+                name
+            };
+            (base + rva, length, Cow::Owned(name), function)
+        })
         .collect();
     counted_functions(symbols, TEXT, SizeSource::PdbLength, size, absolute_end).map(Some)
+}
+
+/// A procedure wins over a public entry at the same address. Among
+/// otherwise equivalent candidates prefer the smallest CodeView name.
+fn keep_symbol(
+    entry: Entry<'_, u64, (u64, String, bool)>,
+    length: u64,
+    name: pdb2::RawString<'_>,
+    function: bool,
+) {
+    match entry {
+        Entry::Vacant(slot) => {
+            slot.insert((length, name.to_string().into_owned(), function));
+        }
+        Entry::Occupied(mut slot) => {
+            let (old_length, old_name, old_function) = slot.get();
+            let kind = (length == u64::MAX, !function);
+            let old_kind = (*old_length == u64::MAX, !old_function);
+            if kind > old_kind {
+                return;
+            }
+            let name = name.to_string();
+            if kind < old_kind || name.as_ref() < old_name {
+                slot.insert((length, name.into_owned(), function));
+            }
+        }
+    }
 }
 
 /// The reason to stop when the PDB cannot name the copies: the executable's
