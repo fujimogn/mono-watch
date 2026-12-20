@@ -1,76 +1,12 @@
 //! The machine-readable report: `format` `mono-watch-report`, schema 1.
 
-use std::io::Write as _;
-
 use super::{Agreement, Base, Condition, RenderOptions, agreement, breakdown, class, known};
 use crate::compare::Comparison;
+use crate::json::Out;
 use crate::read::Analysis;
 use crate::record::{Conditions, Record};
 
 const SCHEMA: u64 = 1;
-
-/// Writes JSON values into one buffer, with `serde_json`'s escaping for
-/// strings, in a fixed key order.
-struct Out(Vec<u8>);
-
-impl Out {
-    fn raw(&mut self, text: &str) {
-        self.0.extend_from_slice(text.as_bytes());
-    }
-
-    fn key(&mut self, key: &str) {
-        if !matches!(self.0.last(), Some(b'{' | b'[')) {
-            self.0.push(b',');
-        }
-        self.string(key);
-        self.0.push(b':');
-    }
-
-    fn string(&mut self, value: &str) {
-        serde_json::to_writer(&mut self.0, value).expect("a string always serializes");
-    }
-
-    fn text(&mut self, key: &str, value: &str) {
-        self.key(key);
-        self.string(value);
-    }
-
-    /// A string, or `null` when it is empty (not known).
-    fn known(&mut self, key: &str, value: &str) {
-        if value.is_empty() {
-            self.null(key);
-        } else {
-            self.text(key, value);
-        }
-    }
-
-    fn number(&mut self, key: &str, value: impl std::fmt::Display) {
-        self.key(key);
-        let _ = write!(self.0, "{value}");
-    }
-
-    fn null(&mut self, key: &str) {
-        self.key(key);
-        self.raw("null");
-    }
-
-    fn boolean(&mut self, key: &str, value: bool) {
-        self.key(key);
-        self.raw(if value { "true" } else { "false" });
-    }
-
-    fn open(&mut self, key: &str, bracket: &str) {
-        self.key(key);
-        self.raw(bracket);
-    }
-
-    fn element(&mut self) {
-        if !matches!(self.0.last(), Some(b'[')) {
-            self.0.push(b',');
-        }
-        self.0.push(b'{');
-    }
-}
 
 /// Renders the report of one executable as JSON (one line, ending in a
 /// newline). Every group and every change is listed; `top` and
@@ -80,7 +16,7 @@ impl Out {
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
     let analysis = &head.analysis;
     let comparison = base.comparison();
-    let mut out = Out(Vec::with_capacity(512 + 128 * analysis.groups.len()));
+    let mut out = Out::with_capacity(512 + 128 * analysis.groups.len());
     out.raw("{");
     out.text("format", "mono-watch-report");
     out.number("schema", SCHEMA);
@@ -92,7 +28,7 @@ pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     let shown = write_groups(&mut out, analysis, options);
     write_filter(&mut out, options, shown, analysis.groups.len());
     out.raw("}}\n");
-    String::from_utf8(out.0).expect("JSON written from strings is UTF-8")
+    out.finish()
 }
 
 fn write_target(out: &mut Out, head: &Record) {
@@ -102,8 +38,8 @@ fn write_target(out: &mut Out, head: &Record) {
     out.text("name", &conditions.name);
     // An executable read without conditions (show, diff) has none of these.
     let has_conditions = known(conditions);
-    out.known("triple", &conditions.triple);
-    out.known("rustc", &conditions.rustc);
+    out.nonempty_text("triple", &conditions.triple);
+    out.nonempty_text("rustc", &conditions.rustc);
     if has_conditions {
         out.text("build_conditions", &conditions.build_conditions);
         out.text("build_key", &conditions.build_key());
@@ -111,12 +47,12 @@ fn write_target(out: &mut Out, head: &Record) {
         out.null("build_conditions");
         out.null("build_key");
     }
-    out.known("commit", &head.commit);
+    out.nonempty_text("commit", &head.commit);
     out.text("section", &analysis.section);
-    match analysis.size_source {
-        Some(source) => out.text("size_source", source.as_str()),
-        None => out.null("size_source"),
-    }
+    out.optional_text(
+        "size_source",
+        analysis.size_source.map(|source| source.as_str()),
+    );
     out.number("text_bytes", analysis.text_bytes);
     out.number("file_bytes", analysis.file_bytes);
     out.number("counted_bytes", analysis.counted_bytes);
@@ -148,20 +84,14 @@ fn write_base(
         Base::Found { commit, .. } => ("found", Some(commit), None),
     };
     out.text("status", status);
-    match commit {
-        Some(commit) => out.known("commit", commit),
-        None => out.null("commit"),
-    }
+    out.nonempty_text("commit", commit.unwrap_or_default());
     match base {
         Base::Found {
             path: Some(path), ..
         } => out.text("path", &path.display().to_string()),
         _ => out.null("path"),
     }
-    match &reason {
-        Some(reason) => out.text("reason", reason),
-        None => out.null("reason"),
-    }
+    out.optional_text("reason", reason.as_deref());
     match base {
         Base::Found { conditions, .. } => {
             let (word, fields) = match agreement(head_conditions, conditions) {
@@ -170,18 +100,14 @@ fn write_base(
                 Agreement::Unknown => ("unknown", Vec::new()),
             };
             out.text("conditions", word);
-            out.open("conditions_differ", "[");
-            for (i, field) in fields.iter().enumerate() {
-                if i > 0 {
-                    out.raw(",");
-                }
-                out.string(match field {
+            out.strings(
+                "conditions_differ",
+                fields.iter().map(|field| match field {
                     Condition::Triple => "triple",
                     Condition::Rustc => "rustc",
                     Condition::BuildConditions => "build_conditions",
-                });
-            }
-            out.raw("]");
+                }),
+            );
         }
         _ => {
             out.null("conditions");
@@ -254,18 +180,8 @@ fn write_groups(out: &mut Out, analysis: &Analysis, options: &RenderOptions) -> 
 
 fn write_filter(out: &mut Out, options: &RenderOptions, shown: usize, total: usize) {
     out.open("filter", "{");
-    out.open("scope", "[");
-    for (i, name) in options.scope.names().iter().enumerate() {
-        if i > 0 {
-            out.raw(",");
-        }
-        out.string(name);
-    }
-    out.raw("]");
-    match options.filter() {
-        Some(pattern) => out.text("regex", pattern),
-        None => out.null("regex"),
-    }
+    out.strings("scope", options.scope.names());
+    out.optional_text("regex", options.filter());
     out.number("shown", shown);
     out.number("total", total);
 }

@@ -23,6 +23,7 @@ mod classify;
 mod compare;
 mod error;
 mod group;
+mod json;
 mod read;
 mod record;
 #[cfg(test)]

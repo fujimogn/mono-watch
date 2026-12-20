@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::error::{Error, ErrorKind};
+use crate::json::Out;
 use crate::read::{Analysis, Group};
 
 const SCHEMA: u64 = 1;
@@ -102,46 +103,31 @@ impl Record {
     pub fn to_json_string(&self) -> String {
         let a = &self.analysis;
         let c = &self.conditions;
-        let mut out: Vec<u8> = Vec::with_capacity(256 + 96 * a.groups.len());
-        let text = |out: &mut Vec<u8>, key: &str, value: &str| {
-            let _ = write!(out, "\"{key}\":");
-            serde_json::to_writer(&mut *out, value).expect("a string always serializes");
-        };
-        out.push(b'{');
-        text(&mut out, "build_conditions", &c.build_conditions);
-        out.push(b',');
-        text(&mut out, "build_key", &c.build_key());
-        let _ = write!(
-            out,
-            ",\"counted_bytes\":{},\"file_bytes\":{},\"groups\":[",
-            a.counted_bytes, a.file_bytes
-        );
-        for (i, group) in a.groups.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
-            }
-            let _ = write!(
-                out,
-                "{{\"bytes\":{},\"copies\":{},",
-                group.bytes, group.copies
-            );
-            text(&mut out, "crate", &group.crate_name);
-            out.push(b',');
-            text(&mut out, "key", &group.key);
-            out.push(b'}');
+        let mut out = Out::with_capacity(256 + 96 * a.groups.len());
+        out.raw("{");
+        out.text("build_conditions", &c.build_conditions);
+        out.text("build_key", &c.build_key());
+        out.number("counted_bytes", a.counted_bytes);
+        out.number("file_bytes", a.file_bytes);
+        out.open("groups", "[");
+        for group in &a.groups {
+            out.element();
+            out.number("bytes", group.bytes);
+            out.number("copies", group.copies);
+            out.text("crate", &group.crate_name);
+            out.text("key", &group.key);
+            out.raw("}");
         }
-        out.extend_from_slice(b"],");
-        text(&mut out, "head", &self.commit);
-        out.push(b',');
-        text(&mut out, "name", &c.name);
-        out.push(b',');
-        text(&mut out, "rustc", &c.rustc);
-        let _ = write!(out, ",\"schema\":{SCHEMA},");
-        text(&mut out, "section", &a.section);
-        let _ = write!(out, ",\"text_bytes\":{},", a.text_bytes);
-        text(&mut out, "triple", &c.triple);
-        out.push(b'}');
-        String::from_utf8(out).expect("JSON written from strings is UTF-8")
+        out.raw("]");
+        out.text("head", &self.commit);
+        out.text("name", &c.name);
+        out.text("rustc", &c.rustc);
+        out.number("schema", SCHEMA);
+        out.text("section", &a.section);
+        out.number("text_bytes", a.text_bytes);
+        out.text("triple", &c.triple);
+        out.raw("}");
+        out.finish()
     }
 
     /// Writes the record JSON to `path` through a file beside it and a
