@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use super::{Agreement, Base, RenderOptions, agreement, breakdown, class, known};
+use super::{Agreement, Base, Condition, RenderOptions, agreement, breakdown, class, known};
 use crate::compare::Comparison;
 use crate::read::Analysis;
 use crate::record::{Conditions, Record};
@@ -164,18 +164,22 @@ fn write_base(
     }
     match base {
         Base::Found { conditions, .. } => {
-            let (word, names) = match agreement(head_conditions, conditions) {
+            let (word, fields) = match agreement(head_conditions, conditions) {
                 Agreement::Same => ("same", Vec::new()),
-                Agreement::Differ(names) => ("differ", names),
+                Agreement::Differ { fields, .. } => ("differ", fields),
                 Agreement::Unknown => ("unknown", Vec::new()),
             };
             out.text("conditions", word);
             out.open("conditions_differ", "[");
-            for (i, name) in names.iter().enumerate() {
+            for (i, field) in fields.iter().enumerate() {
                 if i > 0 {
                     out.raw(",");
                 }
-                out.string(name);
+                out.string(match field {
+                    Condition::Triple => "triple",
+                    Condition::Rustc => "rustc",
+                    Condition::BuildConditions => "build_conditions",
+                });
             }
             out.raw("]");
         }

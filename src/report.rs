@@ -30,39 +30,47 @@ pub enum Base<'a> {
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Condition {
+    Triple,
+    Rustc,
+    BuildConditions,
+}
+
 /// How the build conditions of the head and the base compare.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Agreement {
+enum Agreement<'a> {
     Same,
-    /// The JSON names of the conditions that differ, in a fixed order.
-    Differ(Vec<&'static str>),
+    Differ {
+        base: &'a Conditions,
+        fields: Vec<Condition>,
+    },
     /// One side is an executable, which records no conditions.
     Unknown,
 }
 
-/// Compares the conditions of `head` with the base's.
-pub(crate) fn agreement(head: &Conditions, base: Option<&Conditions>) -> Agreement {
+fn agreement<'a>(head: &Conditions, base: Option<&'a Conditions>) -> Agreement<'a> {
     let Some(base) = base else {
         return Agreement::Unknown;
     };
     if !known(head) || !known(base) {
         return Agreement::Unknown;
     }
-    let differ: Vec<&'static str> = [
-        ("triple", base.triple != head.triple),
-        ("rustc", base.rustc != head.rustc),
+    let fields: Vec<_> = [
+        (Condition::Triple, base.triple != head.triple),
+        (Condition::Rustc, base.rustc != head.rustc),
         (
-            "build_conditions",
+            Condition::BuildConditions,
             base.build_conditions != head.build_conditions,
         ),
     ]
     .into_iter()
-    .filter_map(|(name, differs)| differs.then_some(name))
+    .filter_map(|(field, differs)| differs.then_some(field))
     .collect();
-    if differ.is_empty() {
+    if fields.is_empty() {
         Agreement::Same
     } else {
-        Agreement::Differ(differ)
+        Agreement::Differ { base, fields }
     }
 }
 

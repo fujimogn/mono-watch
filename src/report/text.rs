@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::{Agreement, Base, RenderOptions, Scope, agreement, breakdown, class};
+use super::{Agreement, Base, Condition, RenderOptions, Scope, agreement, breakdown, class};
 use crate::compare::Comparison;
 use crate::read::Analysis;
 use crate::record::{Conditions, Record};
@@ -126,22 +126,24 @@ fn write_base(out: &mut String, conditions: &Conditions, base: Base<'_>) {
             Agreement::Unknown => {
                 let _ = writeln!(out, "  conditions: not known (an executable records none)");
             }
-            Agreement::Differ(names) => {
-                let old_conditions = base_conditions.expect("known conditions");
-                let parts: Vec<String> = names
+            Agreement::Differ {
+                base: old_conditions,
+                fields,
+            } => {
+                let parts: Vec<String> = fields
                     .iter()
-                    .map(|&name| match name {
-                        "triple" => {
+                    .map(|field| match field {
+                        Condition::Triple => {
                             format!("triple {} -> {}", old_conditions.triple, conditions.triple)
                         }
-                        "rustc" => {
+                        Condition::Rustc => {
                             format!(
                                 "{} -> {}",
                                 rustc_label(&old_conditions.rustc),
                                 rustc_label(&conditions.rustc)
                             )
                         }
-                        _ => format!(
+                        Condition::BuildConditions => format!(
                             "build conditions {} -> {}",
                             or_empty(&old_conditions.build_conditions),
                             or_empty(&conditions.build_conditions)
