@@ -180,3 +180,46 @@ fn a_record_that_is_not_json_or_not_schema_1_is_a_record_error() {
     let error = Record::from_json_str(r#"{"schema":2}"#).expect_err("schema 2");
     assert_eq!(error.to_string(), "record schema is not 1");
 }
+
+#[test]
+fn cache_paths_keep_dot_components_inside_the_cache() {
+    for name in ["", ".", ".."] {
+        let cache = Cache::new("cache");
+        let conditions = Conditions::new(name, name, name, "release");
+        let path = cache.path(&conditions, "abc");
+        let components: Vec<_> = path.iter().collect();
+        assert_eq!(components.len(), 6, "{}", path.display());
+        assert!(
+            components.iter().all(|part| *part != "." && *part != ".."),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_cache_path_collision_does_not_select_another_record() {
+    let dir =
+        std::env::temp_dir().join(format!("mono-watch-cache-collision-{}", std::process::id()));
+    let cache = Cache::new(dir);
+    let mut stored = record("release", 10, &[("a::f", 1, 10)]);
+    stored.conditions.name = "my app".into();
+    stored.commit = "feature/a".into();
+    let path = cache.store(&stored).expect("store");
+    let mut other = stored.conditions.clone();
+    other.name = "my_app".into();
+    for (conditions, commit) in [(&other, "feature/a"), (&stored.conditions, "feature_a")] {
+        assert_eq!(cache.path(conditions, commit), path);
+        let Lookup::Unreadable { error, .. } = cache.load(conditions, commit) else {
+            panic!("incorrect record was accepted");
+        };
+        assert!(error.report().contains("record identity"), "{error}");
+    }
+}
+
+#[test]
+fn records_reject_duplicate_group_keys_even_when_the_bytes_add_up() {
+    let duplicate = record("release", 15, &[("a::f", 1, 5), ("a::f", 1, 10)]);
+    let error = Record::from_json_str(&duplicate.to_json_string()).expect_err("duplicate key");
+    assert!(error.to_string().contains("duplicate group key"), "{error}");
+}

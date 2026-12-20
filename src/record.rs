@@ -197,6 +197,12 @@ impl Record {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let mut keys = std::collections::HashSet::with_capacity(groups.len());
+        for group in &groups {
+            if !keys.insert(group.key.as_str()) {
+                return Err(format!("duplicate group key {:?}", group.key));
+            }
+        }
         let (text_bytes, counted_bytes) = (
             number(value, "text_bytes")?,
             number(value, "counted_bytes")?,
@@ -267,7 +273,7 @@ impl Cache {
 
     /// `<dir>/<triple>/<rustc>/<build key>/<name>/<commit>.json`, each part
     /// with every character other than ASCII letters, digits, `.`, `-` and
-    /// `_` written as `_`. 0.1 used the same path.
+    /// `_` written as `_`. Empty, `.` and `..` components become `_`.
     #[must_use]
     pub fn path(&self, conditions: &Conditions, commit: &str) -> PathBuf {
         self.dir
@@ -295,7 +301,15 @@ impl Cache {
     pub fn load(&self, conditions: &Conditions, commit: &str) -> Lookup {
         let path = self.path(conditions, commit);
         match std::fs::read_to_string(&path) {
-            Ok(text) => match Record::from_json_str(&text) {
+            Ok(text) => match Record::from_json_str(&text).and_then(|record| {
+                if &record.conditions != conditions || record.commit != commit {
+                    return Err(Error::new(
+                        ErrorKind::Record,
+                        "record identity does not match the requested conditions and commit",
+                    ));
+                }
+                Ok(record)
+            }) {
                 Ok(record) => Lookup::Found(record),
                 Err(error) => Lookup::Unreadable {
                     error: error.with_path(&path),
@@ -346,6 +360,9 @@ fn build_key(conditions: &str) -> String {
 }
 
 fn component(text: &str) -> String {
+    if matches!(text, "" | "." | "..") {
+        return "_".to_owned();
+    }
     text.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
