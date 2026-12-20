@@ -110,14 +110,13 @@ pub(crate) fn trait_attribution(key: &str) -> Option<&str> {
     let Some(inner) = key.strip_prefix('<') else {
         return (!key.contains("::")).then_some("?");
     };
-    Some(match outer_trait_crate(inner) {
-        Some("core" | "alloc" | STD_CRATE) => STD_CRATE,
-        Some(name) => name,
-        None => "?",
-    })
+    match outer_trait_crate(inner) {
+        Some("core" | "alloc" | STD_CRATE) => Some(STD_CRATE),
+        attributed => attributed,
+    }
 }
 
-/// Reads the defining crate from an explicit, outer trait path.
+/// Returns no replacement for an inherent path, and "?" for ambiguous names.
 fn outer_trait_crate(inner: &str) -> Option<&str> {
     let mut depth = 0usize;
     let mut previous = ' ';
@@ -127,31 +126,38 @@ fn outer_trait_crate(inner: &str) -> Option<&str> {
             '<' => depth += 1,
             '>' if previous == '-' => {}
             '>' if depth == 0 => {
-                let method = inner[at + 1..].strip_prefix("::")?;
-                if method.is_empty() {
-                    return None;
+                if !inner[at + 1..]
+                    .strip_prefix("::")
+                    .is_some_and(|method| !method.is_empty())
+                {
+                    return Some("?");
                 }
-                let (root, path) = inner.get(trait_start?..at)?.split_once("::")?;
-                let mut characters = root.chars();
-                return (!path.is_empty()
-                    && characters
-                        .next()
-                        .is_some_and(|c| c == '_' || c.is_alphabetic())
-                    && characters.all(|c| c == '_' || c.is_alphanumeric())
-                    && !matches!(root, "crate" | "self" | "Self" | "super"))
-                .then_some(root);
+                let start = trait_start?;
+                return Some(trait_path_crate(&inner[start..at]).unwrap_or("?"));
             }
             '>' => depth -= 1,
             ' ' if depth == 0 && inner[at..].starts_with(" as ") => {
                 if trait_start.replace(at + " as ".len()).is_some() {
-                    return None;
+                    return Some("?");
                 }
             }
             _ => {}
         }
         previous = character;
     }
-    None
+    Some("?")
+}
+
+fn trait_path_crate(path: &str) -> Option<&str> {
+    let (root, rest) = path.strip_prefix("::").unwrap_or(path).split_once("::")?;
+    let mut characters = root.chars();
+    (!rest.is_empty()
+        && characters
+            .next()
+            .is_some_and(|c| c == '_' || c.is_alphabetic())
+        && characters.all(|c| c == '_' || c.is_alphanumeric())
+        && !matches!(root, "crate" | "self" | "Self" | "super"))
+    .then_some(root)
 }
 
 /// Splits `<A as B>::rest` into `A` and `B`.

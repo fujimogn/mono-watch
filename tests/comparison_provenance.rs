@@ -288,6 +288,7 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
                 (nested_key, 16),
                 (unknown_key, 8),
                 ("app::inherent", 4),
+                ("<app::Type>::run", 4),
                 ("main", 4),
                 (same_key, 4),
             ]
@@ -329,6 +330,7 @@ fn trait_attribution_uses_the_outer_trait_and_applies_to_both_sides() {
         (nested_key, "std", "std"),
         (unknown_key, "?", "other"),
         ("app::inherent", "new_owner", "other"),
+        ("<app::Type>::run", "new_owner", "other"),
         ("main", "?", "other"),
     ] {
         let group = groups.iter().find(|group| group["key"] == key).unwrap();
