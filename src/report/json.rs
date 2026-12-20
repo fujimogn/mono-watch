@@ -1,7 +1,8 @@
 //! The machine-readable report: `format` `mono-watch-report`, schema 1.
 
-use super::{Agreement, Base, Condition, RenderOptions, agreement, breakdown, class, known};
+use super::{Agreement, Base, Condition, RenderOptions, agreement, class, known};
 use crate::analysis::Analysis;
+use crate::classify::breakdown;
 use crate::compare::Comparison;
 use crate::json::Out;
 use crate::record::{Conditions, Record};

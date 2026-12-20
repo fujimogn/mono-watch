@@ -77,12 +77,6 @@ fn write_stdout(report: &str) -> ExitCode {
 /// and the one-line reason.
 type Failure = (String, String);
 
-/// Whether the record came with conditions (`track`), not from an
-/// executable read without them.
-fn known(record: &Record) -> bool {
-    !(record.conditions.triple.is_empty() && record.conditions.rustc.is_empty())
-}
-
 /// `--scope own` alone lists nothing when no crate is named as own.
 fn note_empty_scope(display: &Display) {
     let scope = &display.options.scope;
@@ -195,7 +189,7 @@ fn run_diff(diff: &Diff) -> Result<String, Failure> {
         commit: &old.commit,
         path: old.commit.is_empty().then_some(diff.old.as_path()),
         comparison: &comparison,
-        conditions: known(&old).then_some(&old.conditions),
+        conditions: Some(&old.conditions),
     };
     Ok(render(&new, base, &diff.display))
 }

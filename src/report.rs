@@ -1,7 +1,6 @@
 //! The report of one executable: a table for people, JSON for programs.
 
-pub use crate::classify::{Breakdown, Scope, breakdown};
-use crate::classify::{Class, classify};
+use crate::classify::{Class, Scope, classify};
 use crate::compare::Comparison;
 use crate::error::Error;
 use crate::record::Conditions;

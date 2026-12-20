@@ -1,4 +1,5 @@
-use super::{Base, RenderOptions, breakdown, render_text};
+use super::{Base, RenderOptions, render_text};
+use crate::classify::breakdown;
 use crate::compare::compare;
 use crate::record::{Conditions, Record};
 use crate::test_support::record;

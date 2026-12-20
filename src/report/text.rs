@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::{Agreement, Base, Condition, RenderOptions, Scope, agreement, breakdown, class};
+use super::{Agreement, Base, Condition, RenderOptions, agreement, class};
 use crate::analysis::Analysis;
+use crate::classify::{Scope, breakdown};
 use crate::compare::Comparison;
 use crate::record::{Conditions, Record};
 
