@@ -10,8 +10,7 @@ use crate::read::{Analysis, Group};
 
 const SCHEMA: u64 = 1;
 
-/// What an executable was built under. Records are compared only when all
-/// four are the same.
+/// What an executable was built under. The cache matches all four fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Conditions {
@@ -23,7 +22,7 @@ pub struct Conditions {
     pub rustc: String,
     /// Free text that names everything else that changes code generation
     /// (profile, features, rustflags, target CPU). Its hash is part of the
-    /// record path, so records built differently are never compared.
+    /// record path, so builds with different settings have separate cache entries.
     pub build_conditions: String,
 }
 
@@ -180,7 +179,7 @@ impl Record {
 
     fn from_json(mut value: Value) -> Result<Self, String> {
         if value["schema"].as_u64() != Some(SCHEMA) {
-            return Err("record schema is not 1".to_owned());
+            return Err(format!("record schema is not {SCHEMA}"));
         }
         let take_text =
             |value: &mut Value, key: &str, kind: &str| match value.get_mut(key).map(Value::take) {
@@ -338,7 +337,7 @@ impl Cache {
 /// reader never sees half a record.
 ///
 /// # Errors
-/// Returns a one-line reason when the directory or file cannot be written.
+/// Returns an I/O error when the directory or file cannot be written.
 fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Error::io("create", parent, e))?;

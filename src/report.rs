@@ -267,6 +267,13 @@ fn visible_name(name: &str) -> Cow<'_, str> {
     Cow::Owned(escaped)
 }
 
+const BYTES_COLUMN: usize = 10;
+const CHANGE_PERCENT_COLUMN: usize = 7;
+const COPIES_COLUMN: usize = 6;
+const SHARE_COLUMN: usize = 6;
+const SHARE_NUMBER_COLUMN: usize = SHARE_COLUMN - 1;
+const SHORT_COMMIT_LENGTH: usize = 9;
+
 /// Renders the human report of one executable.
 #[must_use]
 pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
@@ -403,7 +410,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
             };
             let _ = writeln!(
                 out,
-                "    {:>10} B  {:>7}  {}  copies {}→{}{mark}",
+                "    {:>BYTES_COLUMN$} B  {:>CHANGE_PERCENT_COLUMN$}  {}  copies {}→{}{mark}",
                 signed_bytes(change.delta()),
                 percent(change.delta(), change.before_bytes),
                 visible_name(&change.key),
@@ -417,8 +424,9 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
         }
         let _ = writeln!(
             out,
-            "    {:>10} B           [inlined or unattributed]",
-            signed_bytes(c.unattributed_delta)
+            "    {:>BYTES_COLUMN$} B  {:CHANGE_PERCENT_COLUMN$}  [inlined or unattributed]",
+            signed_bytes(c.unattributed_delta),
+            ""
         );
     }
     let _ = writeln!(
@@ -428,7 +436,7 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     );
     let _ = writeln!(
         out,
-        "    {:>10}  {:>6}  {:>6}  name",
+        "    {:>BYTES_COLUMN$}  {:>COPIES_COLUMN$}  {:>SHARE_COLUMN$}  name",
         "total B", "copies", "share"
     );
     let duplicated = a
@@ -438,17 +446,15 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
     for group in duplicated.take(rows(top)) {
         let _ = writeln!(
             out,
-            "    {:>10}  {:>6}  {:>5.1}%  {}",
+            "    {:>BYTES_COLUMN$}  {:>COPIES_COLUMN$}  {:>SHARE_NUMBER_COLUMN$.1}%  {}",
             bytes(group.bytes),
             group.copies,
             ratio(group.bytes, a.text_bytes),
             visible_name(&group.key)
         );
     }
-    let _ = writeln!(
-        out,
-        "  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines."
-    );
+    const SIZE_NOTE: &str = "  note: sizes are st_size on ELF and the PDB procedure length on Windows (both cut at the next symbol), and the distance to the next symbol on Mach-O (approximate). Inlined copies are not counted; for more, see -Zprint-mono-items (nightly) or cargo llvm-lines.";
+    let _ = writeln!(out, "{SIZE_NOTE}");
     out
 }
 
@@ -456,8 +462,11 @@ pub fn render_text(head: &Record, base: Base<'_>, options: &RenderOptions) -> St
 fn short(commit: &str) -> &str {
     let looks_like_hash =
         matches!(commit.len(), 40 | 64) || commit.bytes().any(|byte| byte.is_ascii_alphabetic());
-    if commit.len() > 9 && looks_like_hash && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
-        &commit[..9]
+    if commit.len() > SHORT_COMMIT_LENGTH
+        && looks_like_hash
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        &commit[..SHORT_COMMIT_LENGTH]
     } else {
         commit
     }

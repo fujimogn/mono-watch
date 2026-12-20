@@ -23,6 +23,7 @@ const MAX_SIZE: usize = 1_000_000;
 const MAX_SEEN: usize = 256;
 /// More bound lifetimes than this in one binder is not a real symbol.
 const MAX_BOUND_LIFETIMES: u64 = 1_000;
+const U64_DECIMAL_DIGITS: usize = u64::MAX.ilog10() as usize + 1;
 
 /// Writes the demangled `raw` without its type argument lists to `out`.
 ///
@@ -296,7 +297,7 @@ impl<'s> Printer<'s, '_> {
         }
         if self.emit {
             // Closures make this common; skip the formatter.
-            let mut digits = [0u8; 20];
+            let mut digits = [0u8; U64_DECIMAL_DIGITS];
             let mut start = digits.len();
             let mut rest = value;
             loop {
@@ -311,7 +312,7 @@ impl<'s> Printer<'s, '_> {
             self.size += text.len();
             self.out.push_str(text);
         } else {
-            self.size += 20;
+            self.size += U64_DECIMAL_DIGITS;
         }
     }
 
@@ -367,7 +368,7 @@ impl<'s> Printer<'s, '_> {
         };
         // The name depends on the binders around it; count the longest,
         // `'_` and 20 digits, so that the size of a backref target does not.
-        self.skip(22);
+        self.skip(2 + U64_DECIMAL_DIGITS);
         if self.emit {
             self.out.push('\'');
             match depth {
