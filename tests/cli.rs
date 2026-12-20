@@ -136,3 +136,46 @@ fn scope_own_without_own_crates_notes_why_nothing_is_listed() {
         "{stderr}"
     );
 }
+
+#[test]
+fn closed_stdout_is_quiet_for_help_version_and_reports() {
+    let binary = env!("CARGO_BIN_EXE_mono-watch");
+    for args in [
+        &["--help"][..],
+        &["--version"],
+        &["show", binary, "--top", "100"],
+        &["show", binary, "--format", "json"],
+    ] {
+        let (reader, writer) = std::io::pipe().expect("create stdout pipe");
+        drop(reader);
+        let output = Command::new(binary)
+            .args(args)
+            .stdout(writer)
+            .output()
+            .expect("run with closed stdout");
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn another_stdout_write_error_is_reported_as_failure() {
+    let binary = env!("CARGO_BIN_EXE_mono-watch");
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open full stdout sink");
+    let output = Command::new(binary)
+        .arg("--version")
+        .stdout(full)
+        .output()
+        .expect("run with full stdout");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("mono-watch: cannot write stdout: "),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+}

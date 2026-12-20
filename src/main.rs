@@ -7,7 +7,7 @@
 //! on stderr (a usage error adds a pointer to `--help`). A record that
 //! cannot be written is a note in the report, not a failure.
 
-use std::io::Read as _;
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -41,25 +41,31 @@ fn main() -> ExitCode {
         note_empty_scope(display);
     }
     let result = match request {
-        Request::Help(text) => {
-            println!("{text}");
-            return ExitCode::SUCCESS;
-        }
-        Request::Version => {
-            println!("mono-watch {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
+        Request::Help(text) => Ok(format!("{text}\n")),
+        Request::Version => Ok(concat!("mono-watch ", env!("CARGO_PKG_VERSION"), "\n").to_owned()),
         Request::Show(show) => run_show(&show),
         Request::Diff(diff) => run_diff(&diff),
         Request::Track(track) => run_track(&track),
     };
     match result {
-        Ok(report) => {
-            print!("{report}");
-            ExitCode::SUCCESS
-        }
+        Ok(report) => write_stdout(&report),
         Err((what, reason)) => {
             eprintln!("mono-watch: {what}: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn write_stdout(report: &str) -> ExitCode {
+    let mut stdout = io::stdout().lock();
+    match stdout
+        .write_all(report.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("mono-watch: cannot write stdout: {error}");
             ExitCode::FAILURE
         }
     }
