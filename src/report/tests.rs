@@ -359,8 +359,10 @@ fn json_keys_match_the_reference_table() {
         Some(super::CrateAttribution::Type),
         Some(super::CrateAttribution::Trait),
     ] {
-        let mut options = RenderOptions::default();
-        options.crate_attribution = mode;
+        let options = RenderOptions {
+            crate_attribution: mode,
+            ..RenderOptions::default()
+        };
         let value = json(&head, base, &options);
         let mut actual = std::collections::BTreeSet::new();
         paths(&value, "", &mut actual);

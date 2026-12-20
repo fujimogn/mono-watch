@@ -116,7 +116,7 @@ pub(crate) fn trait_attribution(key: &str) -> Option<&str> {
     }
 }
 
-/// Returns no replacement for an inherent path, and "?" for ambiguous names.
+/// Returns no replacement for an inherent path, and "?" for ambiguous or malformed names.
 fn outer_trait_crate(inner: &str) -> Option<&str> {
     let mut depth = 0usize;
     let mut previous = ' ';
@@ -136,11 +136,10 @@ fn outer_trait_crate(inner: &str) -> Option<&str> {
                 return Some(trait_path_crate(&inner[start..at]).unwrap_or("?"));
             }
             '>' => depth -= 1,
-            ' ' if depth == 0 && inner[at..].starts_with(" as ") => {
-                if trait_start.replace(at + " as ".len()).is_some() {
-                    return Some("?");
-                }
-            }
+            ' ' if depth == 0 && inner[at..].starts_with(" as ") => match trait_start {
+                Some(_) => return Some("?"),
+                None => trait_start = Some(at + " as ".len()),
+            },
             _ => {}
         }
         previous = character;
@@ -149,7 +148,7 @@ fn outer_trait_crate(inner: &str) -> Option<&str> {
 }
 
 fn trait_path_crate(path: &str) -> Option<&str> {
-    let (root, rest) = path.strip_prefix("::").unwrap_or(path).split_once("::")?;
+    let (root, rest) = path.split_once("::")?;
     let mut characters = root.chars();
     (!rest.is_empty()
         && characters

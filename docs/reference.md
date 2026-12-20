@@ -227,7 +227,8 @@ crates as `?` (class `other`). The selected view drives the crate breakdown,
 scope and change rows. The filter still matches the function key. Saved
 records use the original attribution in both modes.
 Legacy spellings such as `<impl Trait for Type>` also retain their recorded
-crate.
+crate. The same implementation can have different report attribution in
+legacy and v0 symbols.
 
 ### `show` and `diff`
 
