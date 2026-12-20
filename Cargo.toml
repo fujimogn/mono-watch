@@ -32,7 +32,7 @@ serde_json = "1"
 [dependencies.object]
 default-features = false
 features = ["read_core", "elf", "macho", "pe", "std"]
-version = "0.40"
+version = "0.41"
 
 [lints.rust]
 unsafe_code = "forbid"
