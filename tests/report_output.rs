@@ -1,0 +1,179 @@
+//! The exact CLI output of the public 0.2.1 release, including JSON key order.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use mono_watch::{Cache, Conditions, ReadOptions, Record, analyze_file};
+use serde_json::{Value, json};
+
+#[allow(dead_code)] // Use the ELF builder, not the Mach-O builder.
+#[path = "../src/read/fixture.rs"]
+mod fixture;
+
+const BASE: &str = "base01234567";
+const HEAD: &str = "head01234567";
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "report-output-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_inputs(dir: &Path) {
+    let old = fixture::elf(
+        240,
+        &[
+            (b"app::grow::<u8>", 0, 20, true, true),
+            (b"app::grow::<u32>", 24, 20, true, true),
+            (b"app::gone", 48, 10, true, true),
+            (b"app::run::{closure}", 64, 12, true, true),
+            (b"core::logic", 80, 24, true, true),
+            (b"dep::unchanged", 108, 12, true, true),
+        ],
+    );
+    let new = fixture::elf(
+        320,
+        &[
+            (b"app::grow::<u8>", 0, 30, true, true),
+            (b"app::grow::<u32>", 32, 35, true, true),
+            (b"app::new", 72, 15, true, true),
+            (b"app::run::{closure#0}", 88, 15, true, true),
+            (b"core::logic", 104, 20, true, true),
+            (b"dep::unchanged", 128, 12, true, true),
+        ],
+    );
+    fs::write(dir.join("old.elf"), old).unwrap();
+    fs::write(dir.join("app"), new).unwrap();
+
+    let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0", "release");
+    let old = analyze_file(&dir.join("old.elf"), &ReadOptions::default()).unwrap();
+    let new = analyze_file(&dir.join("app"), &ReadOptions::default()).unwrap();
+    let base = Record::new(conditions.clone(), BASE, old.clone());
+    base.write_to(&dir.join("old.json")).unwrap();
+    let other = Record::new(
+        Conditions::new("app", "aarch64-unknown-linux-gnu", "rustc 1.88.0", "debug"),
+        BASE,
+        old,
+    );
+    other.write_to(&dir.join("other.json")).unwrap();
+    Record::new(conditions.clone(), HEAD, new)
+        .write_to(&dir.join("new.json"))
+        .unwrap();
+
+    Cache::new(dir.join("found")).store(&base).unwrap();
+    let corrupt = Cache::new(dir.join("unreadable")).path(&conditions, BASE);
+    fs::create_dir_all(corrupt.parent().unwrap()).unwrap();
+    fs::write(corrupt, br#"{"schema":2}"#).unwrap();
+}
+
+fn capture(binary: &str, dir: &Path, args: &[&str]) -> Value {
+    let output = Command::new(binary)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run mono-watch");
+    json!({
+        "exit": output.status.code().expect("mono-watch exited normally"),
+        "stdout": String::from_utf8(output.stdout).expect("UTF-8 stdout"),
+        "stderr": String::from_utf8(output.stderr).expect("UTF-8 stderr"),
+    })
+}
+
+fn report_cases(binary: &str, dir: &Path) -> BTreeMap<String, Value> {
+    let track = [
+        "track",
+        "app",
+        "--name",
+        "app",
+        "--triple",
+        "x86_64-unknown-linux-gnu",
+        "--rustc",
+        "rustc 1.89.0",
+        "--build-conditions",
+        "release",
+        "--commit",
+        HEAD,
+        "--no-record",
+    ];
+    let mut cases = BTreeMap::new();
+    for (case, input) in [
+        ("show", vec!["show", "app"]),
+        (
+            "none",
+            [track.as_slice(), &["--cache-dir", "missing"]].concat(),
+        ),
+        (
+            "missing",
+            [
+                track.as_slice(),
+                &["--base", BASE, "--cache-dir", "missing"],
+            ]
+            .concat(),
+        ),
+        (
+            "unreadable",
+            [
+                track.as_slice(),
+                &["--base", BASE, "--cache-dir", "unreadable"],
+            ]
+            .concat(),
+        ),
+        (
+            "found",
+            [track.as_slice(), &["--base", BASE, "--cache-dir", "found"]].concat(),
+        ),
+        ("same", vec!["diff", "old.json", "new.json"]),
+        ("differ", vec!["diff", "other.json", "new.json"]),
+        ("unknown", vec!["diff", "old.elf", "new.json"]),
+    ] {
+        for format in ["text", "json"] {
+            for filtered in [false, true] {
+                for own in [false, true] {
+                    let mut args = input.clone();
+                    args.extend(["--format", format]);
+                    if filtered {
+                        args.extend(["--scope", "own", "--filter", "^app::"]);
+                    }
+                    if own {
+                        args.extend(["--own-crates", "app"]);
+                    }
+                    let name = format!("{case}/{format}/filter={filtered}/own={own}");
+                    cases.insert(name, capture(binary, dir, &args));
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn reports_match_the_released_cli_byte_for_byte() {
+    let scratch = Scratch::new();
+    write_inputs(&scratch.0);
+    let actual = report_cases(env!("CARGO_BIN_EXE_mono-watch"), &scratch.0);
+    let expected: BTreeMap<String, Value> =
+        serde_json::from_str(include_str!("fixtures/report-0.2.1.json")).unwrap();
+    assert_eq!(actual.len(), expected.len(), "number of report cases");
+    for (name, output) in actual {
+        assert_eq!(Some(&output), expected.get(&name), "CLI report {name}");
+    }
+}
