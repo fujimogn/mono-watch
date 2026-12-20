@@ -82,24 +82,36 @@ impl Comparison {
 /// Compares two analyses group by group.
 #[must_use]
 pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {
-    let mut groups: BTreeMap<&str, Change> = BTreeMap::new();
+    #[derive(Default)]
+    struct Counts {
+        copies: u64,
+        bytes: u64,
+    }
+    let mut groups: BTreeMap<&str, (Counts, Counts)> = BTreeMap::new();
     for group in &base.groups {
-        let change = groups
-            .entry(&group.key)
-            .or_insert_with(|| empty(&group.key));
-        change.before_copies = group.copies;
-        change.before_bytes = group.bytes;
+        groups.entry(&group.key).or_default().0 = Counts {
+            copies: group.copies,
+            bytes: group.bytes,
+        };
     }
     for group in &head.groups {
-        let change = groups
-            .entry(&group.key)
-            .or_insert_with(|| empty(&group.key));
-        change.after_copies = group.copies;
-        change.after_bytes = group.bytes;
+        groups.entry(&group.key).or_default().1 = Counts {
+            copies: group.copies,
+            bytes: group.bytes,
+        };
     }
     let mut changes: Vec<Change> = groups
-        .into_values()
-        .filter(|c| c.delta() != 0 || c.before_copies != c.after_copies)
+        .into_iter()
+        .filter(|(_, (before, after))| {
+            signed(before.bytes) != signed(after.bytes) || before.copies != after.copies
+        })
+        .map(|(key, (before, after))| Change {
+            key: key.to_owned(),
+            before_copies: before.copies,
+            after_copies: after.copies,
+            before_bytes: before.bytes,
+            after_bytes: after.bytes,
+        })
         .collect();
     changes.sort_by(|a, b| b.delta().cmp(&a.delta()).then_with(|| a.key.cmp(&b.key)));
     Comparison {
@@ -107,16 +119,6 @@ pub fn compare(base: &Analysis, head: &Analysis) -> Comparison {
         text_after: head.text_bytes,
         unattributed_delta: signed(head.unattributed_bytes()) - signed(base.unattributed_bytes()),
         changes,
-    }
-}
-
-fn empty(key: &str) -> Change {
-    Change {
-        key: key.to_owned(),
-        before_copies: 0,
-        after_copies: 0,
-        before_bytes: 0,
-        after_bytes: 0,
     }
 }
 
