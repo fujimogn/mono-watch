@@ -19,6 +19,7 @@
 //! # Ok::<(), mono_watch::Error>(())
 //! ```
 
+mod classify;
 mod compare;
 mod error;
 mod group;

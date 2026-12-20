@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 
 mod v0;
 
+pub(crate) const STD_CRATE: &str = "std";
+
 /// Returns the grouping key of a raw (already de-prefixed) symbol name.
 ///
 /// Rust symbols are demangled without the hash and then lose their type
@@ -74,7 +76,7 @@ impl Keys {
 pub(crate) fn crate_of(key: &str) -> String {
     if key.starts_with(['[', '(', '&', '*']) {
         // Inherent methods of slices, arrays, tuples and pointers live in core.
-        return "std".to_owned();
+        return STD_CRATE.to_owned();
     }
     let subject = qualified_parts(key).map_or(key, |(self_type, trait_path)| {
         let head = first_path(self_type);
@@ -91,7 +93,7 @@ pub(crate) fn crate_of(key: &str) -> String {
         .unwrap_or(path.len());
     match &path[..end] {
         "" => "?".to_owned(),
-        "core" | "alloc" | "std" => "std".to_owned(),
+        "core" | "alloc" | STD_CRATE => STD_CRATE.to_owned(),
         name => name.to_owned(),
     }
 }
