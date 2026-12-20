@@ -2,90 +2,176 @@
   "schema_version": 1,
   "diagram_type": "workflow",
   "meta": {
-    "title": "mono-watch",
+    "title": "One function, five copies",
     "output": "flow.html",
     "quality_profile": "showcase"
   },
   "lanes": [
     {
-      "id": "analysis",
-      "label": "Read and report"
+      "id": "source",
+      "label": "Rust source"
     },
     {
-      "id": "cache",
-      "label": "Save for later"
+      "id": "binary",
+      "label": "Copies in the executable"
+    },
+    {
+      "id": "report",
+      "label": "Group in mono-watch"
     }
   ],
   "phases": [],
   "groups": [],
   "mainPath": [
-    "input",
-    "command",
-    "report"
+    "describe",
+    "f64",
+    "total"
   ],
   "nodes": [
     {
-      "id": "input",
-      "lane": "analysis",
-      "col": 0,
-      "type": "external",
-      "label": "Executable",
-      "sublabel": "ELF, Mach-O, PE",
-      "width": 80
-    },
-    {
-      "id": "command",
-      "lane": "analysis",
+      "id": "describe",
+      "lane": "source",
       "col": 2,
       "type": "backend",
-      "label": "show · diff · track",
-      "sublabel": "group function copies",
-      "width": 170
+      "label": "describe<T>",
+      "sublabel": "one generic function",
+      "width": 180
     },
     {
-      "id": "report",
-      "lane": "analysis",
+      "id": "u8",
+      "lane": "binary",
+      "col": 0,
+      "type": "external",
+      "label": "u8",
+      "sublabel": "401 B",
+      "width": 72
+    },
+    {
+      "id": "u32",
+      "lane": "binary",
+      "col": 1,
+      "type": "external",
+      "label": "u32",
+      "sublabel": "407 B",
+      "width": 72
+    },
+    {
+      "id": "f64",
+      "lane": "binary",
+      "col": 2,
+      "type": "external",
+      "label": "f64",
+      "sublabel": "407 B",
+      "width": 72
+    },
+    {
+      "id": "str",
+      "lane": "binary",
+      "col": 3,
+      "type": "external",
+      "label": "&str",
+      "sublabel": "407 B",
+      "width": 82
+    },
+    {
+      "id": "tuple",
+      "lane": "binary",
       "col": 5,
-      "type": "frontend",
-      "label": "Report",
-      "sublabel": "text or JSON",
+      "type": "external",
+      "label": "(u8, char)",
+      "sublabel": "407 B",
       "width": 108
     },
     {
-      "id": "record",
-      "lane": "cache",
+      "id": "total",
+      "lane": "report",
       "col": 2,
-      "type": "database",
-      "label": "Saved record",
-      "sublabel": "JSON per commit",
-      "width": 170
+      "type": "frontend",
+      "label": "app::describe",
+      "sublabel": "5 copies · 2,029 B total",
+      "width": 180
     }
   ],
   "edges": [
     {
-      "id": "read",
-      "from": "input",
-      "to": "command",
-      "route": "straight"
-    },
-    {
-      "id": "report",
-      "from": "command",
-      "to": "report",
-      "route": "straight"
-    },
-    {
-      "id": "save",
-      "from": "command",
-      "to": "record",
-      "label": "track writes",
+      "id": "emit-u8",
+      "from": "describe",
+      "to": "u8",
       "fromSide": "bottom",
       "toSide": "top",
-      "route": "straight",
-      "labelAt": [
-        352,
-        172
-      ]
+      "route": "drop"
+    },
+    {
+      "id": "emit-u32",
+      "from": "describe",
+      "to": "u32",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "emit-f64",
+      "from": "describe",
+      "to": "f64",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "emit-str",
+      "from": "describe",
+      "to": "str",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "emit-tuple",
+      "from": "describe",
+      "to": "tuple",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "sum-u8",
+      "from": "u8",
+      "to": "total",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "sum-u32",
+      "from": "u32",
+      "to": "total",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "sum-f64",
+      "from": "f64",
+      "to": "total",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "sum-str",
+      "from": "str",
+      "to": "total",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
+    },
+    {
+      "id": "sum-tuple",
+      "from": "tuple",
+      "to": "total",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "route": "drop"
     }
   ],
   "cards": []

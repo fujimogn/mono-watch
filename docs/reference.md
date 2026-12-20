@@ -94,6 +94,33 @@ sides, the CLI writes a note to stderr, including with `--format json`.
   text bytes do not depend on closure grouping. Use a newly recorded base
   for closure-level comparisons.
 
+### Compare a change
+
+To reproduce the README comparison, copy [the example](../tests/fixtures/example.rs)
+to a Cargo project's `src/main.rs` and name the binary `app`.
+Build it with `cargo build --release` and save the executable as
+`old/app`. Change the signature to use the shared `Debug` interface:
+
+```rust
+fn describe(items: &[&dyn std::fmt::Debug]) -> String {
+```
+
+Keep the function body. In each call, pass a reference to every element,
+with the original element types. For example, use
+`describe(&[&1u8, &2u8])` and `describe(&[&(1u8, 'x')])`. Build again
+with the same compiler and profile. Extract the changed group from the JSON:
+
+```sh
+mono-watch diff old/app target/release/app --own-crates app --scope own --format json |
+  jq -r '.changes[] | select(.key == "app::describe") |
+    .key, "  copies: \(.before_copies) -> \(.after_copies)",
+    "  bytes:  \(.before_bytes) -> \(.after_bytes)", "  delta:  \(.delta) B"'
+```
+
+Moving type-independent work into a non-generic helper is another option
+when keeping static dispatch matters. Compare both the group and the full
+text section, since a change can move code to other functions.
+
 ## Running it
 
 Install with `cargo install mono-watch --locked`. To build the development
