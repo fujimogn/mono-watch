@@ -365,7 +365,11 @@ fn counted_functions<'a>(
     end: u64,
 ) -> Result<TextSection<'a>, Error> {
     // Functions first at one address so an alias label does not hide them.
-    symbols.sort_by(|a, b| a.0.cmp(&b.0).then(b.3.cmp(&a.3)).then(a.2.cmp(&b.2)));
+    symbols.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.3.cmp(&a.3))
+            .then_with(|| a.2.cmp(&b.2))
+    });
     symbols.dedup_by_key(|s| s.0);
 
     let mut functions = Vec::new();
