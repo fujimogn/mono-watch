@@ -73,7 +73,7 @@ pub fn analyze_file_with_compiler(
 ) -> Result<(Analysis, Option<DetectedRustc>), Error> {
     let data = std::fs::read(binary).map_err(|error| Error::io("read", binary, error))?;
     let analysis = analyze_file_data(&data, binary, options)?;
-    Ok((analysis, compiler::detect(&data, binary)))
+    Ok((analysis, compiler::detect(&data)))
 }
 
 fn analyze_file_data(data: &[u8], binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {

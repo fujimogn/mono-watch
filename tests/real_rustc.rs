@@ -432,28 +432,11 @@ fn every_command_writes_json() {
     assert_eq!(value["changes"], serde_json::json!([]));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn compiler_observation_is_separate_from_build_conditions_and_records() {
     let dir = scratch("compiler-metadata");
-    let extra: &[&str] = if cfg!(target_os = "macos") {
-        &["-C", "debuginfo=2", "-C", "split-debuginfo=packed"]
-    } else {
-        &["-C", "debuginfo=2"]
-    };
-    let binary = build_with(&dir, "app", PROGRAM, extra);
-    #[cfg(target_os = "macos")]
-    let debug_file = |name: &str| {
-        dir.join(format!("{name}.dSYM/Contents/Resources/DWARF"))
-            .join(name)
-    };
-    #[cfg(target_os = "macos")]
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(debug_file("app"))
-        .unwrap()
-        .set_len(128 * 1024 * 1024)
-        .unwrap();
+    let binary = build_with(&dir, "app", PROGRAM, &["-C", "debuginfo=2"]);
     let binary = binary.to_str().unwrap();
     let version = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .arg("--version")
@@ -465,12 +448,7 @@ fn compiler_observation_is_separate_from_build_conditions_and_records() {
         .split_whitespace()
         .nth(1)
         .unwrap();
-    let source = if cfg!(target_os = "macos") {
-        "dsym"
-    } else {
-        "dwarf"
-    };
-    let observation = serde_json::json!({"version": version, "source": source});
+    let observation = serde_json::json!({"version": version, "source": "dwarf"});
     for args in [
         &["show", binary, "--format", "json"][..],
         &["diff", binary, binary, "--format", "json"],
@@ -515,22 +493,6 @@ fn compiler_observation_is_separate_from_build_conditions_and_records() {
             .unwrap()
             .contains("detected_rustc")
     );
-
-    #[cfg(target_os = "macos")]
-    {
-        build_with(&dir, "other", r#"fn main() { println!("other"); }"#, extra);
-        std::fs::copy(debug_file("other"), debug_file("app")).unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(debug_file("app"))
-            .unwrap()
-            .set_len(128 * 1024 * 1024)
-            .unwrap();
-        let (ok, stdout, stderr) = tool(&["show", binary, "--format", "json"]);
-        assert!(ok, "{stderr}");
-        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert!(report["target"].get("detected_rustc").is_none());
-    }
 }
 
 /// `diff` compares records built under other conditions (a toolchain update,

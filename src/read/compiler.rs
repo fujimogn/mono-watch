@@ -1,12 +1,12 @@
 //! Best-effort compiler observations from the executable's own metadata.
 
 use std::borrow::Cow;
-use std::path::Path;
 
-use gimli::{DwarfSections, EndianSlice, Reader as _, RunTimeEndian};
+use gimli::{
+    AttributeValue, DebugStrOffsetsBase, DwarfSections, EndianSlice, Reader as _, RunTimeEndian,
+    SectionId,
+};
 use object::{BinaryFormat, Object, ObjectSection};
-
-mod dsym;
 
 /// A Rust compiler version observed in the artifact's readable metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,29 +29,24 @@ impl DetectedRustc {
         &self.version
     }
 
-    /// The metadata source: `dwarf`, `dsym`, or `elf-comment`.
+    /// The metadata source: `dwarf` or `elf-comment`.
     #[must_use]
     pub fn source(&self) -> &'static str {
         self.source
     }
 }
 
-pub(super) fn detect(data: &[u8], binary: &Path) -> Option<DetectedRustc> {
+pub(super) fn detect(data: &[u8]) -> Option<DetectedRustc> {
     let file = object::File::parse(data).ok()?;
     let mut observation = None;
     match file.format() {
         BinaryFormat::Elf => {
-            observe_dwarf(&file, "dwarf", &mut observation)?;
+            observe_dwarf(&file, &mut observation)?;
             if let Some(comment) = file.section_by_name(".comment") {
                 observe_elf_comment(comment.data().ok()?, &mut observation)?;
             }
         }
-        BinaryFormat::MachO => {
-            observe_dwarf(&file, "dwarf", &mut observation)?;
-            if let Some(uuid) = file.mach_uuid().ok().flatten() {
-                dsym::observe(binary, file.is_64(), uuid, &mut observation)?;
-            }
-        }
+        BinaryFormat::MachO => observe_dwarf(&file, &mut observation)?,
         _ => return None,
     }
     observation
@@ -67,15 +62,11 @@ fn observe_elf_comment(data: &[u8], observation: &mut Option<DetectedRustc>) -> 
     Some(())
 }
 
-fn observe_dwarf(
-    file: &object::File<'_>,
-    source: &'static str,
-    observation: &mut Option<DetectedRustc>,
-) -> Option<()> {
+fn observe_dwarf(file: &object::File<'_>, observation: &mut Option<DetectedRustc>) -> Option<()> {
     if file.section_by_name(".debug_info").is_none() {
         return Some(());
     }
-    let sections = DwarfSections::load(|id: gimli::SectionId| {
+    let sections = load_producer_sections(|id| {
         file.section_by_name(id.name())
             .map_or(Ok(Cow::Borrowed(&[][..])), |section| {
                 section.uncompressed_data()
@@ -87,25 +78,56 @@ fn observe_dwarf(
     } else {
         RunTimeEndian::Big
     };
-    observe_dwarf_sections(&sections, endian, source, observation)
+    observe_dwarf_sections(&sections, endian, observation)
+}
+
+fn load_producer_sections<T: Default, E>(
+    mut load: impl FnMut(SectionId) -> Result<T, E>,
+) -> Result<DwarfSections<T>, E> {
+    DwarfSections::load(|id| match id {
+        SectionId::DebugAbbrev
+        | SectionId::DebugInfo
+        | SectionId::DebugStr
+        | SectionId::DebugStrOffsets
+        | SectionId::DebugLineStr => load(id),
+        _ => Ok(T::default()),
+    })
 }
 
 fn observe_dwarf_sections(
     sections: &DwarfSections<impl AsRef<[u8]>>,
     endian: RunTimeEndian,
-    source: &'static str,
     observation: &mut Option<DetectedRustc>,
 ) -> Option<()> {
     let dwarf = sections.borrow(|section| EndianSlice::new(section.as_ref(), endian));
     let mut headers = dwarf.units();
     while let Some(header) = headers.next().ok()? {
-        let unit = dwarf.unit(header).ok()?;
-        if let Some(entry) = unit.entries().next_dfs().ok()?
-            && let Some(attribute) = entry.attr_value(gimli::DW_AT_producer)
-        {
-            let value = dwarf.attr_string(&unit, attribute).ok()?;
-            observe(&value.to_slice().ok()?, source, observation)?;
+        // A full Unit opens the line program. The producer only needs the root DIE.
+        let abbreviations = dwarf.abbreviations(&header).ok()?;
+        let mut entries = header.entries(&abbreviations);
+        let entry = entries.next_dfs().ok()??;
+        let Some(attribute) = entry.attr_value(gimli::DW_AT_producer) else {
+            continue;
+        };
+        let value = match attribute {
+            AttributeValue::DebugStrOffsetsIndex(index) => {
+                let base = match entry.attr_value(gimli::DW_AT_str_offsets_base) {
+                    Some(AttributeValue::DebugStrOffsetsBase(base)) => base,
+                    _ => DebugStrOffsetsBase::default_for_encoding_and_file(
+                        header.encoding(),
+                        dwarf.file_type,
+                    ),
+                };
+                let offset = dwarf
+                    .debug_str_offsets
+                    .get_str_offset(header.format(), base, index)
+                    .ok()?;
+                dwarf.string(offset)
+            }
+            attribute => dwarf.attr_line_string(attribute),
         }
+        .ok()?;
+        observe(&value.to_slice().ok()?, "dwarf", observation)?;
     }
     Some(())
 }
@@ -159,6 +181,69 @@ fn rustc_version(bytes: &[u8]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn length_prefixed(data: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(data.len()).unwrap().to_le_bytes();
+        [length.as_slice(), data].concat()
+    }
+
+    #[test]
+    fn producer_observation_does_not_load_a_malformed_line_program() {
+        let body = [
+            &[4, 0, 0, 0, 0, 0, 8, 1][..],
+            b"rustc version 1.101.0\0",
+            &[0; 4],
+        ]
+        .concat();
+        let info = length_prefixed(&body);
+        // A compilation unit with DW_AT_producer and DW_AT_stmt_list (offset zero).
+        let abbrev = [1, 0x11, 0, 0x25, 0x08, 0x10, 0x17, 0, 0, 0];
+        // DWARF 5 declares 1,048,576 file names but contains only an unterminated path.
+        let mut line_header = vec![1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 8, 0x80, 0x80, 0x40];
+        line_header.resize(4096, b'x');
+        let mut line_body = vec![5, 0, 8, 0];
+        line_body.extend(u32::try_from(line_header.len()).unwrap().to_le_bytes());
+        line_body.extend(line_header);
+        let malformed_line = length_prefixed(&line_body);
+        let mut loaded_line = false;
+        let sections = load_producer_sections(|id| -> Result<&[u8], ()> {
+            Ok(match id {
+                SectionId::DebugInfo => &info,
+                SectionId::DebugAbbrev => &abbrev,
+                SectionId::DebugLine => {
+                    loaded_line = true;
+                    &malformed_line
+                }
+                _ => &[],
+            })
+        })
+        .unwrap();
+        let mut observed = None;
+        assert!(observe_dwarf_sections(&sections, RunTimeEndian::Little, &mut observed).is_some());
+        assert_eq!(observed.unwrap().version(), "1.101.0");
+        assert!(!loaded_line);
+    }
+
+    #[test]
+    fn producer_observation_resolves_a_dwarf_five_string_index() {
+        let info = length_prefixed(&[5, 0, 1, 8, 0, 0, 0, 0, 1, 0, 8, 0, 0, 0]);
+        // DW_AT_producer uses DW_FORM_strx1 and DW_AT_str_offsets_base points past the header.
+        let abbrev = [1, 0x11, 0, 0x25, 0x25, 0x72, 0x17, 0, 0, 0];
+        let offsets = [8, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+        let sections = load_producer_sections(|id| -> Result<&[u8], ()> {
+            Ok(match id {
+                SectionId::DebugInfo => &info,
+                SectionId::DebugAbbrev => &abbrev,
+                SectionId::DebugStrOffsets => &offsets,
+                SectionId::DebugStr => b"rustc version 1.101.0\0",
+                _ => &[],
+            })
+        })
+        .unwrap();
+        let mut observed = None;
+        assert!(observe_dwarf_sections(&sections, RunTimeEndian::Little, &mut observed).is_some());
+        assert_eq!(observed.unwrap().version(), "1.101.0");
+    }
 
     #[test]
     fn elf_comments_require_a_complete_terminator_and_agreement() {

@@ -330,7 +330,7 @@ field absent. Explicit `type` changes only the presence of the field.
 | `target.rustc` | string or null | `--rustc`; null when not known |
 | `target.detected_rustc` | object, optional | one Rust compiler version observed in the target's readable metadata |
 | `target.detected_rustc.version` | string | compiler version, including a pre-release suffix when present |
-| `target.detected_rustc.source` | string | `dwarf`, `dsym`, or `elf-comment` |
+| `target.detected_rustc.source` | string | `dwarf` or `elf-comment` |
 | `target.build_conditions` | string or null | `--build-conditions`; null when not known |
 | `target.build_key` | string or null | a stable identifier for the build conditions, also used by the legacy cache layout; null when not known |
 | `target.commit` | string or null | `--commit`, or the commit of a record; null for an executable |
@@ -388,14 +388,13 @@ source of surviving metadata, and matching version strings can come from
 different compiler builds. `target.rustc` is the explicit build condition
 used by records and cache matching.
 
-The source is `dwarf` for embedded ELF or Mach-O debug info, `dsym`
-for an adjacent thin Mach-O dSYM with the same UUID, or `elf-comment`
-for a NUL-terminated Rust string in ELF `.comment`. The dSYM reader
-limits its reads to 1 MiB of load commands and 32 MiB of selected DWARF
-sections. Missing, truncated, conflicting, unsupported or over-budget
-metadata can leave the field absent. PDB-only metadata and compressed
-DWARF are unsupported. In `diff`, the observation comes from the new
-executable only. Reading a saved record does not infer a version.
+The source is `dwarf` for an embedded ELF or Mach-O DWARF producer,
+or `elf-comment` for a NUL-terminated Rust string in ELF `.comment`.
+Missing, truncated, conflicting, or unsupported metadata can leave
+the field absent. The observation uses metadata in the executable
+itself. External debug files and compressed DWARF are unsupported.
+In `diff`, the observation comes from the new executable only.
+Reading a saved record does not infer a version.
 
 ## Windows
 
