@@ -329,6 +329,8 @@ field absent. Explicit `type` changes only the presence of the field.
 | `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
 | `target.rustc` | string or null | `--rustc`; null when not known |
 | `target.detected_rustc` | object, optional | `version` and `source` for a uniquely identified compiler in the target executable's metadata |
+| `target.detected_rustc.version` | string | compiler version, including a pre-release suffix when present |
+| `target.detected_rustc.source` | string | `dwarf`, `dsym`, or `elf-comment` |
 | `target.build_conditions` | string or null | `--build-conditions`; null when not known |
 | `target.build_key` | string or null | a stable identifier for the build conditions, also used by the legacy cache layout; null when not known |
 | `target.commit` | string or null | `--commit`, or the commit of a record; null for an executable |
@@ -378,6 +380,8 @@ field absent. Explicit `type` changes only the presence of the field.
 | `filter` | object | what the lists were narrowed to; the totals (`target`, `breakdown`, `base`) always count everything |
 | `filter.scope` | array | the classes listed, out of `own`, `std` and `other` |
 | `filter.regex` | string or null | `--filter`, or null |
+| `filter.shown` | number | groups listed in `groups` |
+| `filter.total` | number | groups in the executable |
 
 `target.detected_rustc.source` is `dwarf` for embedded ELF or Mach-O
 debug information, `dsym` for an adjacent Mach-O dSYM with the same UUID,
@@ -386,8 +390,6 @@ version is unavailable or the sources disagree, the field is omitted.
 PDB-only metadata and compressed DWARF are currently unsupported. The
 observation is independent of `target.rustc`, record contents, and cache
 matching.
-| `filter.shown` | number | groups listed in `groups` |
-| `filter.total` | number | groups in the executable |
 
 ## Windows
 

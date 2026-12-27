@@ -14,6 +14,13 @@ pub struct DetectedRustc {
 }
 
 impl DetectedRustc {
+    pub(crate) fn new(version: &str, source: &'static str) -> Self {
+        Self {
+            version: version.to_owned(),
+            source,
+        }
+    }
+
     /// The reported compiler version, including a pre-release suffix if present.
     #[must_use]
     pub fn version(&self) -> &str {
@@ -112,10 +119,7 @@ fn observe(
     if let Some(prior) = observation {
         return (prior.version == version).then_some(());
     }
-    *observation = Some(DetectedRustc {
-        version: version.to_owned(),
-        source,
-    });
+    *observation = Some(DetectedRustc::new(version, source));
     Some(())
 }
 

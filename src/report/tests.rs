@@ -363,7 +363,9 @@ fn json_keys_match_the_reference_table() {
             crate_attribution: mode,
             ..RenderOptions::default()
         };
-        let value = json(&head, base, &options);
+        let compiler = crate::read::DetectedRustc::new("1.101.0", "dwarf");
+        let value = super::render_json_with_compiler(&head, base, &options, Some(&compiler));
+        let value = serde_json::from_str(&value).expect("valid report JSON");
         let mut actual = std::collections::BTreeSet::new();
         paths(&value, "", &mut actual);
         if mode.is_none() {
