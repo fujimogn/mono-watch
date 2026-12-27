@@ -2,10 +2,7 @@
 
 use std::borrow::Cow;
 
-use gimli::{
-    AttributeValue, DebugStrOffsetsBase, DwarfSections, EndianSlice, Reader as _, RunTimeEndian,
-    SectionId,
-};
+use gimli::{AttributeValue, DwarfSections, EndianSlice, Reader as _, RunTimeEndian, SectionId};
 use object::{BinaryFormat, Object, ObjectSection};
 
 /// A Rust compiler version observed in the artifact's readable metadata.
@@ -88,7 +85,6 @@ fn load_producer_sections<T: Default, E>(
         SectionId::DebugAbbrev
         | SectionId::DebugInfo
         | SectionId::DebugStr
-        | SectionId::DebugStrOffsets
         | SectionId::DebugLineStr => load(id),
         _ => Ok(T::default()),
     })
@@ -109,24 +105,11 @@ fn observe_dwarf_sections(
         let Some(attribute) = entry.attr_value(gimli::DW_AT_producer) else {
             continue;
         };
-        let value = match attribute {
-            AttributeValue::DebugStrOffsetsIndex(index) => {
-                let base = match entry.attr_value(gimli::DW_AT_str_offsets_base) {
-                    Some(AttributeValue::DebugStrOffsetsBase(base)) => base,
-                    _ => DebugStrOffsetsBase::default_for_encoding_and_file(
-                        header.encoding(),
-                        dwarf.file_type,
-                    ),
-                };
-                let offset = dwarf
-                    .debug_str_offsets
-                    .get_str_offset(header.format(), base, index)
-                    .ok()?;
-                dwarf.string(offset)
-            }
-            attribute => dwarf.attr_line_string(attribute),
+        // Indexed strings need validation against the unit's own offset table.
+        if matches!(attribute, AttributeValue::DebugStrOffsetsIndex(_)) {
+            continue;
         }
-        .ok()?;
+        let value = dwarf.attr_line_string(attribute).ok()?;
         observe(&value.to_slice().ok()?, "dwarf", observation)?;
     }
     Some(())
@@ -157,6 +140,9 @@ fn rustc_version(bytes: &[u8]) -> Option<&str> {
         .split_ascii_whitespace()
         .next()?
         .trim_end_matches(')');
+    if version.len() > 128 {
+        return None;
+    }
     let mut parts = version.splitn(2, '-');
     let mut core = parts.next()?.split('.');
     for _ in 0..3 {
@@ -225,16 +211,20 @@ mod tests {
     }
 
     #[test]
-    fn producer_observation_resolves_a_dwarf_five_string_index() {
+    fn producer_observation_skips_a_dwarf_five_string_index() {
         let info = length_prefixed(&[5, 0, 1, 8, 0, 0, 0, 0, 1, 0, 8, 0, 0, 0]);
         // DW_AT_producer uses DW_FORM_strx1 and DW_AT_str_offsets_base points past the header.
         let abbrev = [1, 0x11, 0, 0x25, 0x25, 0x72, 0x17, 0, 0, 0];
         let offsets = [8, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+        let mut loaded_offsets = false;
         let sections = load_producer_sections(|id| -> Result<&[u8], ()> {
             Ok(match id {
                 SectionId::DebugInfo => &info,
                 SectionId::DebugAbbrev => &abbrev,
-                SectionId::DebugStrOffsets => &offsets,
+                SectionId::DebugStrOffsets => {
+                    loaded_offsets = true;
+                    &offsets
+                }
                 SectionId::DebugStr => b"rustc version 1.101.0\0",
                 _ => &[],
             })
@@ -242,7 +232,36 @@ mod tests {
         .unwrap();
         let mut observed = None;
         assert!(observe_dwarf_sections(&sections, RunTimeEndian::Little, &mut observed).is_some());
-        assert_eq!(observed.unwrap().version(), "1.101.0");
+        assert_eq!(observed, None);
+        assert!(!loaded_offsets);
+        assert!(observe_elf_comment(b"rustc version 1.100.1\0", &mut observed).is_some());
+        assert_eq!(observed, Some(DetectedRustc::new("1.100.1", "elf-comment")));
+    }
+
+    #[test]
+    fn producer_observation_checks_direct_string_offsets() {
+        for (form, string_section) in [(0x0e, SectionId::DebugStr), (0x1f, SectionId::DebugLineStr)]
+        {
+            let abbrev = [1, 0x11, 0, 0x25, form, 0, 0, 0];
+            for offset in [0u8, 64] {
+                let info = length_prefixed(&[5, 0, 1, 8, 0, 0, 0, 0, 1, offset, 0, 0, 0]);
+                let sections = load_producer_sections(|id| -> Result<&[u8], ()> {
+                    Ok(match id {
+                        SectionId::DebugInfo => &info,
+                        SectionId::DebugAbbrev => &abbrev,
+                        id if id == string_section => b"rustc version 1.101.0\0",
+                        _ => &[],
+                    })
+                })
+                .unwrap();
+                let mut observed = None;
+                let expected = (offset == 0).then(|| DetectedRustc::new("1.101.0", "dwarf"));
+                let result =
+                    observe_dwarf_sections(&sections, RunTimeEndian::Little, &mut observed);
+                assert_eq!(result.is_some(), expected.is_some());
+                assert_eq!(observed, expected);
+            }
+        }
     }
 
     #[test]

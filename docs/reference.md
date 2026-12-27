@@ -393,6 +393,8 @@ or `elf-comment` for a NUL-terminated Rust string in ELF `.comment`.
 Missing, truncated, conflicting, or unsupported metadata can leave
 the field absent. The observation uses metadata in the executable
 itself. External debug files and compressed DWARF are unsupported.
+Indexed DWARF producer strings are skipped. ELF comments can still
+provide a version.
 In `diff`, the observation comes from the new executable only.
 Reading a saved record does not infer a version.
 
