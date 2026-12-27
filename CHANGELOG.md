@@ -13,6 +13,11 @@ version may break the command line and the library).
   debug metadata identifies it. Explicit build conditions and saved records
   are unchanged (#22).
 
+### Changed
+
+- Link directly to the report JSON field reference from `show`, `diff`,
+  and `track` help, and explain how `groups[].bytes` is counted (#20).
+
 ## [0.3.1] - 2026-12-20
 
 ### Added
