@@ -442,6 +442,18 @@ fn compiler_observation_is_separate_from_build_conditions_and_records() {
         &["-C", "debuginfo=2"]
     };
     let binary = build_with(&dir, "app", PROGRAM, extra);
+    #[cfg(target_os = "macos")]
+    let debug_file = |name: &str| {
+        dir.join(format!("{name}.dSYM/Contents/Resources/DWARF"))
+            .join(name)
+    };
+    #[cfg(target_os = "macos")]
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(debug_file("app"))
+        .unwrap()
+        .set_len(128 * 1024 * 1024)
+        .unwrap();
     let binary = binary.to_str().unwrap();
     let version = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .arg("--version")
@@ -506,12 +518,14 @@ fn compiler_observation_is_separate_from_build_conditions_and_records() {
 
     #[cfg(target_os = "macos")]
     {
-        let debug_file = |name: &str| {
-            dir.join(format!("{name}.dSYM/Contents/Resources/DWARF"))
-                .join(name)
-        };
         build_with(&dir, "other", r#"fn main() { println!("other"); }"#, extra);
         std::fs::copy(debug_file("other"), debug_file("app")).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(debug_file("app"))
+            .unwrap()
+            .set_len(128 * 1024 * 1024)
+            .unwrap();
         let (ok, stdout, stderr) = tool(&["show", binary, "--format", "json"]);
         assert!(ok, "{stderr}");
         let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();

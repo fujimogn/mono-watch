@@ -1,12 +1,14 @@
 //! Best-effort compiler observations from the executable's own metadata.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gimli::{DwarfSections, EndianSlice, Reader as _, RunTimeEndian};
 use object::{BinaryFormat, Object, ObjectSection};
 
-/// A unique Rust compiler version observed in executable metadata.
+mod dsym;
+
+/// A Rust compiler version observed in the artifact's readable metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DetectedRustc {
     version: String,
@@ -41,19 +43,13 @@ pub(super) fn detect(data: &[u8], binary: &Path) -> Option<DetectedRustc> {
         BinaryFormat::Elf => {
             observe_dwarf(&file, "dwarf", &mut observation)?;
             if let Some(comment) = file.section_by_name(".comment") {
-                for value in comment.data().ok()?.split(|&byte| byte == 0) {
-                    observe(value, "elf-comment", &mut observation)?;
-                }
+                observe_elf_comment(comment.data().ok()?, &mut observation)?;
             }
         }
         BinaryFormat::MachO => {
             observe_dwarf(&file, "dwarf", &mut observation)?;
-            if let Some(uuid) = file.mach_uuid().ok().flatten()
-                && let Some(data) = read_dsym(binary)
-                && let Ok(dsym) = object::File::parse(data.as_slice())
-                && dsym.mach_uuid() == Ok(Some(uuid))
-            {
-                observe_dwarf(&dsym, "dsym", &mut observation)?;
+            if let Some(uuid) = file.mach_uuid().ok().flatten() {
+                dsym::observe(binary, file.is_64(), uuid, &mut observation)?;
             }
         }
         _ => return None,
@@ -61,16 +57,14 @@ pub(super) fn detect(data: &[u8], binary: &Path) -> Option<DetectedRustc> {
     observation
 }
 
-fn read_dsym(binary: &Path) -> Option<Vec<u8>> {
-    let mut sibling = binary.as_os_str().to_owned();
-    sibling.push(".dSYM");
-    let companion = PathBuf::from(sibling)
-        .join("Contents/Resources/DWARF")
-        .join(binary.file_name()?);
-    if !companion.is_file() {
+fn observe_elf_comment(data: &[u8], observation: &mut Option<DetectedRustc>) -> Option<()> {
+    if !data.is_empty() && !data.ends_with(b"\0") {
         return None;
     }
-    std::fs::read(companion).ok()
+    for value in data.split(|&byte| byte == 0) {
+        observe(value, "elf-comment", observation)?;
+    }
+    Some(())
 }
 
 fn observe_dwarf(
@@ -93,7 +87,16 @@ fn observe_dwarf(
     } else {
         RunTimeEndian::Big
     };
-    let dwarf = sections.borrow(|section| EndianSlice::new(section, endian));
+    observe_dwarf_sections(&sections, endian, source, observation)
+}
+
+fn observe_dwarf_sections(
+    sections: &DwarfSections<impl AsRef<[u8]>>,
+    endian: RunTimeEndian,
+    source: &'static str,
+    observation: &mut Option<DetectedRustc>,
+) -> Option<()> {
+    let dwarf = sections.borrow(|section| EndianSlice::new(section.as_ref(), endian));
     let mut headers = dwarf.units();
     while let Some(header) = headers.next().ok()? {
         let unit = dwarf.unit(header).ok()?;
@@ -156,6 +159,26 @@ fn rustc_version(bytes: &[u8]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elf_comments_require_a_complete_terminator_and_agreement() {
+        let mut result = None;
+        assert!(
+            observe_elf_comment(b"rustc version 1.101.0\0GCC: (GNU) 15.1\0", &mut result).is_some()
+        );
+        assert_eq!(result.unwrap().version(), "1.101.0");
+
+        let mut result = None;
+        assert!(observe_elf_comment(b"rustc version 1.101.0", &mut result).is_none());
+        assert!(result.is_none());
+        assert!(
+            observe_elf_comment(
+                b"rustc version 1.101.0\0rustc version 1.100.1\0",
+                &mut result
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn unrelated_producers_are_ignored_and_conflicting_rust_versions_are_rejected() {

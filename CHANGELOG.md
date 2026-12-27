@@ -9,9 +9,9 @@ version may break the command line and the library).
 
 ### Added
 
-- Report the observed Rust compiler version in JSON when an executable's
-  debug metadata identifies it. Explicit build conditions and saved records
-  are unchanged (#22).
+- Report a Rust compiler version in JSON when the readable metadata agrees
+  on one version. This partial observation is separate from the explicit
+  build conditions in saved records (#22).
 
 ### Changed
 

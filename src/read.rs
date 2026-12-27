@@ -60,8 +60,9 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
     analyze_file_data(&data, binary, options)
 }
 
-/// Analyzes an executable and separately observes its compiler version, when
-/// the artifact's debug metadata identifies a unique Rust version.
+/// Analyzes an executable and separately reports a Rust compiler version
+/// if the readable metadata contains one version in agreement.
+/// This partial observation can describe an upstream object or library.
 /// Unavailable, unsupported or conflicting metadata yields `None`.
 ///
 /// # Errors

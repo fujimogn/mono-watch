@@ -328,7 +328,7 @@ field absent. Explicit `type` changes only the presence of the field.
 | `target.name` | string | `--name`, or the file name for `show` and `diff` |
 | `target.triple` | string or null | `--triple`; null when not known (an executable read by `show` or `diff`) |
 | `target.rustc` | string or null | `--rustc`; null when not known |
-| `target.detected_rustc` | object, optional | `version` and `source` for a uniquely identified compiler in the target executable's metadata |
+| `target.detected_rustc` | object, optional | one Rust compiler version observed in the target's readable metadata |
 | `target.detected_rustc.version` | string | compiler version, including a pre-release suffix when present |
 | `target.detected_rustc.source` | string | `dwarf`, `dsym`, or `elf-comment` |
 | `target.build_conditions` | string or null | `--build-conditions`; null when not known |
@@ -383,13 +383,19 @@ field absent. Explicit `type` changes only the presence of the field.
 | `filter.shown` | number | groups listed in `groups` |
 | `filter.total` | number | groups in the executable |
 
-`target.detected_rustc.source` is `dwarf` for embedded ELF or Mach-O
-debug information, `dsym` for an adjacent Mach-O dSYM with the same UUID,
-or `elf-comment` for a Rust compiler string in ELF `.comment`. If the
-version is unavailable or the sources disagree, the field is omitted.
-PDB-only metadata and compressed DWARF are currently unsupported. The
-observation is independent of `target.rustc`, record contents, and cache
-matching.
+The version is a partial observation. A linked library can be the only
+source of surviving metadata, and matching version strings can come from
+different compiler builds. `target.rustc` is the explicit build condition
+used by records and cache matching.
+
+The source is `dwarf` for embedded ELF or Mach-O debug info, `dsym`
+for an adjacent thin Mach-O dSYM with the same UUID, or `elf-comment`
+for a NUL-terminated Rust string in ELF `.comment`. The dSYM reader
+limits its reads to 1 MiB of load commands and 32 MiB of selected DWARF
+sections. Missing, truncated, conflicting, unsupported or over-budget
+metadata can leave the field absent. PDB-only metadata and compressed
+DWARF are unsupported. In `diff`, the observation comes from the new
+executable only. Reading a saved record does not infer a version.
 
 ## Windows
 
