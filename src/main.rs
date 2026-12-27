@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         note_empty_scope(display);
     }
     let result = match request {
-        Request::Help(text) => Ok(format!("{text}\n")),
+        Request::Help(text) => Ok(format!("{text}\n\n{}\n", cli::JSON_HELP)),
         Request::Version => Ok(concat!("mono-watch ", env!("CARGO_PKG_VERSION"), "\n").to_owned()),
         Request::Show(show) => run_show(&show),
         Request::Diff(diff) => run_diff(&diff),

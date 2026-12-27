@@ -24,7 +24,6 @@ options of every command:
       --filter <REGEX>      list only functions whose name matches (\\w, \\d
                             and \\s are ASCII only)
       --format <FORMAT>     text (default) or json
-                            JSON fields: https://github.com/fujimogn/mono-watch/blob/main/docs/reference.md#report-json-keys
       --crate-attribution <MODE>
                             type (default): use the crate of the self type
                             trait: use the crate that defines the trait
@@ -35,6 +34,10 @@ options of every command:
 `mono-watch help <command>` shows the options of one command.
 
 exit status: 0 success, 1 an input cannot be read or analyzed, 2 usage error";
+
+pub const JSON_HELP: &str = "\
+With --format json, groups[].bytes is the total across all copies.
+JSON fields: https://github.com/fujimogn/mono-watch/blob/main/docs/reference.md#report-json-keys";
 
 pub const SHOW_USAGE: &str = "\
 usage: mono-watch show <FILE> [--pdb <PATH>] [options]

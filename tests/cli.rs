@@ -54,6 +54,28 @@ fn help_prints_the_usage_on_stdout_and_exits_0() {
 }
 
 #[test]
+fn json_format_help_explains_group_bytes_and_links_to_the_field_reference() {
+    for args in [
+        &["--help"][..],
+        &["show", "--help"],
+        &["diff", "--help"],
+        &["track", "--help"],
+    ] {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("groups[].bytes is the total across all copies"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("docs/reference.md#report-json-keys"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn version_prints_the_name_and_version_and_exits_0() {
     for args in [&["--version"][..], &["-V"], &["show", "-V"]] {
         let output = run(args);
