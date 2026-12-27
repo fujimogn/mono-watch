@@ -7,6 +7,8 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-27
+
 ### Added
 
 - Report a Rust compiler version in JSON when the readable metadata agrees
@@ -17,6 +19,8 @@ version may break the command line and the library).
 
 - Link directly to the report JSON field reference from `show`, `diff`,
   and `track` help, and explain how `groups[].bytes` is counted (#20).
+- Refresh locked dependencies and the CI cache action. Check formatting
+  on stable Rust.
 
 ## [0.3.1] - 2026-12-20
 
@@ -183,7 +187,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/fujimogn/mono-watch/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/fujimogn/mono-watch/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/fujimogn/mono-watch/compare/v0.2.1...v0.2.2
