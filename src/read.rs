@@ -8,6 +8,9 @@ use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SymbolKind};
 use crate::analysis::{Analysis, Function, SizeSource, TextSection, group_functions};
 use crate::error::{Error, ErrorKind};
 
+mod compiler;
+pub use compiler::DetectedRustc;
+
 /// How [`analyze_file`] finds what it reads besides the executable.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
@@ -54,7 +57,26 @@ fn analyze_pe_source(image: &[u8], pdb: pe::PdbSource<'_>) -> Result<Analysis, E
 /// a PDB is given for an executable that is not a PE file.
 pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {
     let data = std::fs::read(binary).map_err(|error| Error::io("read", binary, error))?;
-    let Some(named) = pe::pdb_path(&data)? else {
+    analyze_file_data(&data, binary, options)
+}
+
+/// Analyzes an executable and separately observes its compiler version, when
+/// the artifact's debug metadata identifies a unique Rust version.
+/// Unavailable, unsupported or conflicting metadata yields `None`.
+///
+/// # Errors
+/// As [`analyze_file`].
+pub fn analyze_file_with_compiler(
+    binary: &Path,
+    options: &ReadOptions,
+) -> Result<(Analysis, Option<DetectedRustc>), Error> {
+    let data = std::fs::read(binary).map_err(|error| Error::io("read", binary, error))?;
+    let analysis = analyze_file_data(&data, binary, options)?;
+    Ok((analysis, compiler::detect(&data, binary)))
+}
+
+fn analyze_file_data(data: &[u8], binary: &Path, options: &ReadOptions) -> Result<Analysis, Error> {
+    let Some(named) = pe::pdb_path(data)? else {
         if let Some(pdb) = &options.pdb {
             return Err(Error::new(
                 ErrorKind::Pdb,
@@ -65,11 +87,11 @@ pub fn analyze_file(binary: &Path, options: &ReadOptions) -> Result<Analysis, Er
                 ),
             ));
         }
-        return analyze(&data);
+        return analyze(data);
     };
     match &options.pdb {
-        Some(path) => read_explicit_pdb(&data, path),
-        None => read_discovered_pdb(&data, binary, &named),
+        Some(path) => read_explicit_pdb(data, path),
+        None => read_discovered_pdb(data, binary, &named),
     }
 }
 

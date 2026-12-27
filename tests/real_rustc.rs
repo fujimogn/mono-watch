@@ -432,6 +432,93 @@ fn every_command_writes_json() {
     assert_eq!(value["changes"], serde_json::json!([]));
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn compiler_observation_is_separate_from_build_conditions_and_records() {
+    let dir = scratch("compiler-metadata");
+    let extra: &[&str] = if cfg!(target_os = "macos") {
+        &["-C", "debuginfo=2", "-C", "split-debuginfo=packed"]
+    } else {
+        &["-C", "debuginfo=2"]
+    };
+    let binary = build_with(&dir, "app", PROGRAM, extra);
+    let binary = binary.to_str().unwrap();
+    let version = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg("--version")
+        .output()
+        .expect("rustc --version");
+    assert!(version.status.success());
+    let version = std::str::from_utf8(&version.stdout)
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    let source = if cfg!(target_os = "macos") {
+        "dsym"
+    } else {
+        "dwarf"
+    };
+    let observation = serde_json::json!({"version": version, "source": source});
+    for args in [
+        &["show", binary, "--format", "json"][..],
+        &["diff", binary, binary, "--format", "json"],
+    ] {
+        let (ok, stdout, stderr) = tool(args);
+        assert!(ok, "{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["target"]["detected_rustc"], observation);
+        assert!(report["target"]["rustc"].is_null());
+        assert!(report["target"]["build_key"].is_null());
+    }
+
+    let cache = dir.join("cache");
+    let record = dir.join("record.json");
+    let (ok, stdout, stderr) = tool(&[
+        "track",
+        binary,
+        "--name",
+        "app",
+        "--triple",
+        "explicit-target",
+        "--rustc",
+        "explicit-rustc",
+        "--build-conditions",
+        "",
+        "--commit",
+        "abc",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+        "--record-out",
+        record.to_str().unwrap(),
+        "--no-record",
+        "--format",
+        "json",
+    ]);
+    assert!(ok, "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["target"]["detected_rustc"], observation);
+    assert_eq!(report["target"]["rustc"], "explicit-rustc");
+    assert!(
+        !std::fs::read_to_string(record)
+            .unwrap()
+            .contains("detected_rustc")
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let debug_file = |name: &str| {
+            dir.join(format!("{name}.dSYM/Contents/Resources/DWARF"))
+                .join(name)
+        };
+        build_with(&dir, "other", r#"fn main() { println!("other"); }"#, extra);
+        std::fs::copy(debug_file("other"), debug_file("app")).unwrap();
+        let (ok, stdout, stderr) = tool(&["show", binary, "--format", "json"]);
+        assert!(ok, "{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(report["target"].get("detected_rustc").is_none());
+    }
+}
+
 /// `diff` compares records built under other conditions (a toolchain update,
 /// another profile) instead of refusing, and names what differs.
 #[test]

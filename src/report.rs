@@ -331,7 +331,7 @@ pub(crate) fn class(crate_name: &str, options: &RenderOptions) -> Class {
 mod json;
 mod text;
 
-pub use json::render_json;
+pub use json::{render_json, render_json_with_compiler};
 pub use text::render_text;
 
 #[cfg(test)]

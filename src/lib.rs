@@ -37,8 +37,11 @@ pub use analysis::{Analysis, Group, SizeSource};
 pub use classify::{Breakdown, Scope, breakdown};
 pub use compare::{Change, ChangeStatus, Comparison, compare};
 pub use error::{Error, ErrorKind};
-pub use read::{ReadOptions, analyze, analyze_file, analyze_pe};
+pub use read::{
+    DetectedRustc, ReadOptions, analyze, analyze_file, analyze_file_with_compiler, analyze_pe,
+};
 pub use record::{Cache, Conditions, Lookup, Record};
 pub use report::{
-    Base, BaseSource, CrateAttribution, MeasuredBase, RenderOptions, render_json, render_text,
+    Base, BaseSource, CrateAttribution, MeasuredBase, RenderOptions, render_json,
+    render_json_with_compiler, render_text,
 };

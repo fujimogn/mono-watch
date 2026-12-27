@@ -12,8 +12,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mono_watch::{
-    Base, BaseSource, Cache, Comparison, Conditions, Error, Lookup, MeasuredBase, ReadOptions,
-    Record, analyze_file, render_json, render_text,
+    Analysis, Base, BaseSource, Cache, Comparison, Conditions, DetectedRustc, Error, Lookup,
+    MeasuredBase, ReadOptions, Record, analyze_file, analyze_file_with_compiler,
+    render_json_with_compiler, render_text,
 };
 
 mod cli;
@@ -86,27 +87,50 @@ fn note_empty_scope(display: &Display) {
 }
 
 /// The report in the asked format.
-fn render(head: &Record, base: Base<'_>, display: &Display) -> String {
+fn render(
+    head: &Record,
+    base: Base<'_>,
+    display: &Display,
+    compiler: Option<&DetectedRustc>,
+) -> String {
     match display.format {
         Format::Text => render_text(head, base, &display.options),
-        Format::Json => render_json(head, base, &display.options),
+        Format::Json => render_json_with_compiler(head, base, &display.options, compiler),
     }
 }
 
-fn read_options(pdb: Option<&Path>) -> ReadOptions {
+fn analyze_for_report(
+    path: &Path,
+    pdb: Option<&Path>,
+    format: Format,
+) -> Result<(Analysis, Option<DetectedRustc>), Error> {
     let mut options = ReadOptions::default();
     options.pdb = pdb.map(Path::to_owned);
-    options
+    match format {
+        Format::Text => analyze_file(path, &options).map(|analysis| (analysis, None)),
+        Format::Json => analyze_file_with_compiler(path, &options),
+    }
+}
+
+struct ReportInput {
+    record: Record,
+    source: BaseSource,
+    compiler: Option<DetectedRustc>,
 }
 
 /// An executable as a record without conditions, named by its file name.
-fn executable(path: &Path, pdb: Option<&Path>) -> Result<Record, Failure> {
-    let analysis = analyze_file(path, &read_options(pdb)).map_err(|e| failure(path, &e))?;
+fn executable(path: &Path, pdb: Option<&Path>, format: Format) -> Result<ReportInput, Failure> {
+    let (analysis, compiler) =
+        analyze_for_report(path, pdb, format).map_err(|e| failure(path, &e))?;
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    Ok(Record::new(Conditions::new(name, "", "", ""), "", analysis))
+    Ok(ReportInput {
+        record: Record::new(Conditions::new(name, "", "", ""), "", analysis),
+        source: BaseSource::Executable,
+        compiler,
+    })
 }
 
 fn failure(path: &Path, error: &Error) -> Failure {
@@ -115,7 +139,11 @@ fn failure(path: &Path, error: &Error) -> Failure {
 
 /// A record JSON or an executable. Open a record source just once, including
 /// when it is a pipe. A literal "-" reads a record from standard input.
-fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<(Record, BaseSource), Failure> {
+fn record_or_executable(
+    path: &Path,
+    pdb: Option<&Path>,
+    format: Format,
+) -> Result<ReportInput, Failure> {
     let io = |error: io::Error| {
         (
             path.display().to_string(),
@@ -131,12 +159,8 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<(Record, Base
             let bytes = input.fill_buf().map_err(io)?;
             match bytes.iter().find(|byte| !byte.is_ascii_whitespace()) {
                 Some(b'{') => break,
-                Some(_) => {
-                    return executable(path, pdb).map(|record| (record, BaseSource::Executable));
-                }
-                None if bytes.is_empty() => {
-                    return executable(path, pdb).map(|record| (record, BaseSource::Executable));
-                }
+                Some(_) => return executable(path, pdb, format),
+                None if bytes.is_empty() => return executable(path, pdb, format),
                 None => {
                     let consumed = bytes.len();
                     input.consume(consumed);
@@ -146,13 +170,22 @@ fn record_or_executable(path: &Path, pdb: Option<&Path>) -> Result<(Record, Base
         input.read_to_string(&mut text).map_err(io)?;
     }
     Record::from_json_str(&text)
-        .map(|record| (record, BaseSource::Record))
+        .map(|record| ReportInput {
+            record,
+            source: BaseSource::Record,
+            compiler: None,
+        })
         .map_err(|e| failure(path, &e))
 }
 
 fn run_show(show: &Show) -> Result<String, Failure> {
-    let head = executable(&show.file, show.pdb.as_deref())?;
-    Ok(render(&head, Base::NotGiven, &show.display))
+    let head = executable(&show.file, show.pdb.as_deref(), show.display.format)?;
+    Ok(render(
+        &head.record,
+        Base::NotGiven,
+        &show.display,
+        head.compiler.as_ref(),
+    ))
 }
 
 /// A legacy symbol can omit the ordinal that a v0 symbol records.
@@ -186,16 +219,21 @@ fn note_closure_keys(comparison: Option<&Comparison>) {
 }
 
 fn run_diff(diff: &Diff) -> Result<String, Failure> {
-    let (old, source) = record_or_executable(&diff.old, diff.pdb_old.as_deref())?;
-    let (new, _) = record_or_executable(&diff.new, diff.pdb_new.as_deref())?;
-    let measured = MeasuredBase::new(&old, &new);
+    let old = record_or_executable(&diff.old, diff.pdb_old.as_deref(), Format::Text)?;
+    let new = record_or_executable(&diff.new, diff.pdb_new.as_deref(), diff.display.format)?;
+    let measured = MeasuredBase::new(&old.record, &new.record);
     note_closure_keys(measured.comparison());
     let base = Base::Measured {
         base: &measured,
-        source,
+        source: old.source,
         path: Some(diff.old.as_path()),
     };
-    Ok(render(&new, base, &diff.display))
+    Ok(render(
+        &new.record,
+        base,
+        &diff.display,
+        new.compiler.as_ref(),
+    ))
 }
 
 fn run_track(track: &Track) -> Result<String, Failure> {
@@ -205,8 +243,9 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         &track.rustc,
         &track.build_conditions,
     );
-    let analysis = analyze_file(&track.file, &read_options(track.pdb.as_deref()))
-        .map_err(|e| (track.name.clone(), e.report()))?;
+    let (analysis, compiler) =
+        analyze_for_report(&track.file, track.pdb.as_deref(), track.display.format)
+            .map_err(|e| (track.name.clone(), e.report()))?;
     let head = Record::new(conditions, &track.commit, analysis);
     let cache = Cache::new(&track.cache_dir);
     let loaded = track
@@ -229,7 +268,7 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         Some((commit, Lookup::Unreadable { error, .. })) => Base::Unreadable { commit, error },
         Some((commit, _)) => Base::Missing { commit },
     };
-    let mut report = render(&head, base, &track.display);
+    let mut report = render(&head, base, &track.display, compiler.as_ref());
     for note in notes {
         match track.display.format {
             Format::Text => {

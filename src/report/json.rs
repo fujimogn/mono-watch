@@ -5,6 +5,7 @@ use crate::analysis::Analysis;
 use crate::classify::breakdown;
 use crate::compare::{Comparison, signed};
 use crate::json::Out;
+use crate::read::DetectedRustc;
 use crate::record::Record;
 
 const SCHEMA: u64 = 2;
@@ -15,13 +16,27 @@ const SCHEMA: u64 = 2;
 /// `docs/reference.md`; within schema 2 keys are only ever added.
 #[must_use]
 pub fn render_json(head: &Record, base: Base<'_>, options: &RenderOptions) -> String {
+    render_json_with_compiler(head, base, options, None)
+}
+
+/// Same as [`render_json`], with an optional compiler observation for the
+/// target. It does not take the place of the record's build conditions.
+#[must_use]
+pub fn render_json_with_compiler(
+    head: &Record,
+    base: Base<'_>,
+    options: &RenderOptions,
+    compiler: Option<&DetectedRustc>,
+) -> String {
     let own_given = !options.own_crates.is_empty();
     super::render_in_attribution_view(
         &head.analysis,
         base.comparison(),
         options,
         |analysis, comparison, options| {
-            write_report(head, base, analysis, comparison, options, own_given)
+            write_report(
+                head, base, analysis, comparison, options, own_given, compiler,
+            )
         },
     )
 }
@@ -33,6 +48,7 @@ fn write_report(
     comparison: Option<&Comparison>,
     options: &RenderOptions,
     own_given: bool,
+    compiler: Option<&DetectedRustc>,
 ) -> String {
     let mut out = Out::with_capacity(512 + 128 * analysis.groups.len());
     out.raw("{");
@@ -42,7 +58,7 @@ fn write_report(
         out.text("crate_attribution", mode.as_str());
     }
 
-    write_target(&mut out, head);
+    write_target(&mut out, head, compiler);
     write_breakdown(&mut out, analysis, options, own_given);
     write_base(&mut out, head, base, comparison);
     write_changes(&mut out, comparison, options);
@@ -52,7 +68,7 @@ fn write_report(
     out.finish()
 }
 
-fn write_target(out: &mut Out, head: &Record) {
+fn write_target(out: &mut Out, head: &Record, compiler: Option<&DetectedRustc>) {
     let analysis = &head.analysis;
     let conditions = &head.conditions;
     out.open("target", "{");
@@ -61,6 +77,12 @@ fn write_target(out: &mut Out, head: &Record) {
     let has_conditions = known(conditions);
     out.nonempty_text("triple", &conditions.triple);
     out.nonempty_text("rustc", &conditions.rustc);
+    if let Some(compiler) = compiler {
+        out.open("detected_rustc", "{");
+        out.text("version", compiler.version());
+        out.text("source", compiler.source());
+        out.raw("}");
+    }
     if has_conditions {
         out.text("build_conditions", &conditions.build_conditions);
         out.text("build_key", &conditions.build_key());

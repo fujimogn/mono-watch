@@ -7,6 +7,12 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+### Added
+
+- Report the observed Rust compiler version in JSON when an executable's
+  debug metadata identifies it. Explicit build conditions and saved records
+  are unchanged (#22).
+
 ## [0.3.1] - 2026-12-20
 
 ### Added
