@@ -3,8 +3,9 @@
 //! base record.
 //!
 //! Exit status, as Cargo and clap use them: 0 on success, 1 when an input
-//! cannot be read or analyzed, 2 on a usage error. Either error is one line
-//! on stderr (a usage error adds a pointer to `--help`). A record that
+//! cannot be read or analyzed or is also the record output, and 2 on usage
+//! errors. Both errors are reported on stderr (a usage error adds a pointer
+//! to `--help`). A record that
 //! cannot be written is a note in the report, not a failure.
 
 use std::io::{self, BufRead as _, Read as _, Write as _};
@@ -252,6 +253,20 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         .base
         .as_deref()
         .map(|commit| (commit, cache.load(&head.conditions, commit)));
+    if let Some(output) = &track.record_out {
+        let same_file = record_targets_input(&track.file, output).map_err(|error| {
+            (
+                track.name.clone(),
+                format!("cannot check record output {}: {error}", output.display()),
+            )
+        })?;
+        if same_file {
+            return Err((
+                track.name.clone(),
+                format!("record output {} is the input executable", output.display()),
+            ));
+        }
+    }
     let notes = save_track_records(track, &head, &cache);
     let measured;
     let base = match &loaded {
@@ -281,6 +296,35 @@ fn run_track(track: &Track) -> Result<String, Failure> {
         }
     }
     Ok(report)
+}
+
+fn record_targets_input(input: &Path, output: &Path) -> io::Result<bool> {
+    let same_file = || -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let output = std::fs::metadata(output)?;
+            let input = std::fs::metadata(input)?;
+            Ok((input.dev(), input.ino()) == (output.dev(), output.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let output = std::fs::canonicalize(output)?;
+            let input = std::fs::canonicalize(input)?;
+            Ok(input == output)
+        }
+    };
+    match same_file() {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        result => result,
+    }
 }
 
 fn save_track_records(track: &Track, head: &Record, cache: &Cache) -> Vec<String> {

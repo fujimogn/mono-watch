@@ -241,3 +241,65 @@ fn track_reports_write_failures_without_changing_json_stdout() {
         "{notes}"
     );
 }
+
+#[test]
+fn track_rejects_record_output_at_the_input_path() {
+    let scratch = Scratch::new();
+    write_inputs(&scratch.0);
+    assert_track_rejects_record_target(&scratch.0, "./app");
+}
+
+#[cfg(unix)]
+#[test]
+fn track_rejects_record_output_at_an_alias_of_the_input() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new();
+    write_inputs(&scratch.0);
+    fs::hard_link(scratch.0.join("app"), scratch.0.join("hard-link")).unwrap();
+    symlink("app", scratch.0.join("symlink")).unwrap();
+    for alias in ["hard-link", "symlink"] {
+        assert_track_rejects_record_target(&scratch.0, alias);
+    }
+}
+
+fn assert_track_rejects_record_target(dir: &Path, output_path: &str) {
+    let input = dir.join("app");
+    let before = fs::read(&input).unwrap();
+    let output = capture(
+        env!("CARGO_BIN_EXE_mono-watch"),
+        dir,
+        &[
+            "track",
+            "app",
+            "--name",
+            "app",
+            "--triple",
+            "x86_64-unknown-linux-gnu",
+            "--rustc",
+            "rustc 1.89.0",
+            "--build-conditions",
+            "release",
+            "--commit",
+            HEAD,
+            "--cache-dir",
+            "cache",
+            "--record-out",
+            output_path,
+        ],
+    );
+    assert!(fs::read(input).unwrap() == before, "the input changed");
+    assert!(
+        fs::read(dir.join(output_path)).unwrap() == before,
+        "the alias changed"
+    );
+    assert!(!dir.join("cache").exists(), "an output was written");
+    assert_eq!(output["exit"], 1, "{output}");
+    assert!(
+        output["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("input executable"),
+        "{output}"
+    );
+}
