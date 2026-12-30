@@ -306,22 +306,17 @@ fn run_track(track: &Track) -> Result<String, Failure> {
 }
 
 fn record_targets_input(input: &Path, output: &Path) -> io::Result<bool> {
-    let same_file = || -> io::Result<bool> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            let output = std::fs::metadata(output)?;
-            let input = std::fs::metadata(input)?;
-            Ok((input.dev(), input.ino()) == (output.dev(), output.ino()))
-        }
-        #[cfg(not(unix))]
-        {
-            let output = std::fs::canonicalize(output)?;
-            let input = std::fs::canonicalize(input)?;
-            Ok(input == output)
-        }
+    #[cfg(unix)]
+    let identity = |path: &Path| {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(path).map(|file| (file.dev(), file.ino()))
     };
-    match same_file() {
+    #[cfg(not(unix))]
+    let identity = |path: &Path| std::fs::canonicalize(path);
+
+    let input = identity(input)?;
+    match identity(output) {
+        Ok(output) => Ok(input == output),
         Err(error)
             if matches!(
                 error.kind(),
@@ -330,7 +325,33 @@ fn record_targets_input(input: &Path, output: &Path) -> io::Result<bool> {
         {
             Ok(false)
         }
-        result => result,
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn input_lookup_errors_are_never_treated_as_missing_output() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let existing = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let missing =
+        std::env::temp_dir().join(format!("mono-watch-missing-{}-{stamp}", std::process::id()));
+    let not_directory = existing.join("record.json");
+    for path in [&missing, &not_directory] {
+        assert!(!record_targets_input(&existing, path).unwrap());
+        for output in [&existing, path] {
+            let error = record_targets_input(path, output)
+                .expect_err("input lookup failure was accepted as a different file");
+            assert!(matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ));
+        }
     }
 }
 

@@ -77,7 +77,7 @@ base commit built under the same conditions.
       --commit <COMMIT>        the commit the executable was built from
       --cache-dir <DIR>        where records are kept
       --base <COMMIT>          the commit whose record to compare with
-      --no-record              do not save the record
+      --no-record              skip the cache write; still honor --record-out
       --record-out <PATH>      also write the record JSON to PATH
       --pdb <PATH>             the PDB of a Windows executable
 

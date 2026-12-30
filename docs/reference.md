@@ -151,6 +151,7 @@ I/O error that prevents checking a match, exits with status 1. A new output
 path is allowed. Unix compares file identities. On Windows, the check
 compares canonical paths and may miss hard links or aliases that keep
 different canonical paths. Other record write errors are reported as notes.
+The paths are checked once before saving. Do not replace or redirect an output directory while `track` is running.
 
 `track --base` looks up records only when the target, `rustc` and build
 conditions are the same, so a toolchain update starts a new series instead of showing a
@@ -255,7 +256,7 @@ as in `<app::Type as Trait>::run`, the report shows `?`.
 | `--commit <commit>` | yes | | commit the executable was built from |
 | `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
 | `--base <commit>` | no | none | commit whose record to compare with (for a branch, the merge-base is a common choice); without it only absolute values are shown |
-| `--no-record` | no | records are saved | do not save a record (for a dirty tree) |
+| `--no-record` | no | records are saved | skip the automatic cache write; still write an explicit `--record-out` |
 | `--record-out <path>` | no | none | also write the record to this path, which must differ from the input executable |
 | `--pdb <path>` | no | see [Windows](#windows) | the PDB of a Windows executable |
 
