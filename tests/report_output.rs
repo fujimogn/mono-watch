@@ -263,6 +263,50 @@ fn track_rejects_record_output_at_an_alias_of_the_input() {
     }
 }
 
+#[test]
+fn track_checks_the_cache_destination_before_writing_either_record() {
+    let scratch = Scratch::new();
+    write_inputs(&scratch.0);
+    let cache = Cache::new(scratch.0.join("cache"));
+    let conditions = Conditions::new("app", "x86_64-unknown-linux-gnu", "rustc 1.89.0", "release");
+    let input = cache.record_path(&conditions, HEAD);
+    fs::create_dir_all(input.parent().unwrap()).unwrap();
+    let bytes = fs::read(scratch.0.join("app")).unwrap();
+    fs::write(&input, &bytes).unwrap();
+    let output = capture(
+        env!("CARGO_BIN_EXE_mono-watch"),
+        &scratch.0,
+        &[
+            "track",
+            input.to_str().unwrap(),
+            "--name",
+            "app",
+            "--triple",
+            "x86_64-unknown-linux-gnu",
+            "--rustc",
+            "rustc 1.89.0",
+            "--build-conditions",
+            "release",
+            "--commit",
+            HEAD,
+            "--cache-dir",
+            "cache",
+            "--record-out",
+            "record.json",
+        ],
+    );
+    assert_eq!(output["exit"], 1, "{output}");
+    assert!(
+        output["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("input executable"),
+        "{output}"
+    );
+    assert_eq!(fs::read(input).unwrap(), bytes);
+    assert!(!scratch.0.join("record.json").exists());
+}
+
 fn assert_track_rejects_record_target(dir: &Path, output_path: &str) {
     let input = dir.join("app");
     let before = fs::read(&input).unwrap();

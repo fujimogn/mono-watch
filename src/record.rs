@@ -351,7 +351,10 @@ impl Cache {
         load_at(path, conditions, commit)
     }
 
-    fn record_path(&self, conditions: &Conditions, commit: &str) -> PathBuf {
+    // The command must check this exact path before any record write.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn record_path(&self, conditions: &Conditions, commit: &str) -> PathBuf {
         let mut hash = FNV_OFFSET_BASIS;
         for field in [
             conditions.name.as_str(),

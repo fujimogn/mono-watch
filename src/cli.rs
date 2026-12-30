@@ -79,7 +79,11 @@ base commit built under the same conditions.
       --base <COMMIT>          the commit whose record to compare with
       --no-record              do not save the record
       --record-out <PATH>      also write the record JSON to PATH
-      --pdb <PATH>             the PDB of a Windows executable";
+      --pdb <PATH>             the PDB of a Windows executable
+
+Exits with status 1 before saving any record if a cache or explicit output
+matches the input executable or cannot be checked for a match. Other record
+write failures produce a note.";
 
 /// How the report is written.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

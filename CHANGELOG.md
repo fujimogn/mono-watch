@@ -7,6 +7,13 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
+## [0.3.3]
+
+### Fixed
+
+- Reject a cache or explicit record output that targets the input executable
+  before writing any record.
+
 ## [0.3.2] - 2026-12-27
 
 ### Added
@@ -187,7 +194,8 @@ as with 0.1 and the series goes on; switch from the version alone to all of
   copies, a breakdown of the text section, one JSON record per commit and a
   comparison with the merge-base.
 
-[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/fujimogn/mono-watch/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/fujimogn/mono-watch/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/fujimogn/mono-watch/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/fujimogn/mono-watch/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/fujimogn/mono-watch/compare/v0.2.2...v0.3.0

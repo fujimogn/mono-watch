@@ -3,10 +3,10 @@
 //! base record.
 //!
 //! Exit status, as Cargo and clap use them: 0 on success, 1 when an input
-//! cannot be read or analyzed or is also the record output, and 2 on usage
-//! errors. Both errors are reported on stderr (a usage error adds a pointer
-//! to `--help`). A record that
-//! cannot be written is a note in the report, not a failure.
+//! cannot be read or analyzed or a record output conflicts with the input
+//! executable or cannot be checked, and 2 on usage errors. Errors go to
+//! stderr (a usage error adds a pointer to `--help`). Other record write
+//! failures are reported as notes.
 
 use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::path::Path;
@@ -249,11 +249,14 @@ fn run_track(track: &Track) -> Result<String, Failure> {
             .map_err(|e| (track.name.clone(), e.report()))?;
     let head = Record::new(conditions, &track.commit, analysis);
     let cache = Cache::new(&track.cache_dir);
-    let loaded = track
-        .base
+    let cached_output = track
+        .record
+        .then(|| cache.record_path(&head.conditions, &head.commit));
+    for output in cached_output
         .as_deref()
-        .map(|commit| (commit, cache.load(&head.conditions, commit)));
-    if let Some(output) = &track.record_out {
+        .into_iter()
+        .chain(track.record_out.as_deref())
+    {
         let same_file = record_targets_input(&track.file, output).map_err(|error| {
             (
                 track.name.clone(),
@@ -267,6 +270,10 @@ fn run_track(track: &Track) -> Result<String, Failure> {
             ));
         }
     }
+    let loaded = track
+        .base
+        .as_deref()
+        .map(|commit| (commit, cache.load(&head.conditions, commit)));
     let notes = save_track_records(track, &head, &cache);
     let measured;
     let base = match &loaded {

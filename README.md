@@ -157,6 +157,11 @@ fn main() -> Result<(), mono_watch::Error> {
 }
 ```
 
+The `track` command checks both the cache and `--record-out` before
+writing any record. Use separate paths for the executable and records.
+On Windows this check compares canonical paths and may miss hard links
+or other aliases with different canonical paths.
+
 ## Contributing
 
 Open an issue with the command, target, compiler and output.

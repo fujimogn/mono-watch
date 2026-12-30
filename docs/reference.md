@@ -141,11 +141,16 @@ your packaging step starts from.
 | Exit status | When | stderr |
 | --- | --- | --- |
 | 0 | success, including `diff` across other build conditions, or the stdout reader closed its pipe | nothing, or `mono-watch: note: ...` lines |
-| 1 | an input cannot be read or analyzed, or another stdout write error occurred | `mono-watch: <file or name>: <reason>` or `mono-watch: cannot write stdout: <reason>`, one line |
+| 1 | an input cannot be read or analyzed, a record output matches the input executable or cannot be checked, or writing stdout fails | `mono-watch: <file or name>: <reason>` or `mono-watch: cannot write stdout: <reason>`, one line |
 | 2 | a usage error (unknown option, missing value, ...) | `mono-watch: <reason>`, then `For more information, try '--help'.` |
 
-These are the statuses Cargo and clap-based tools use. A record that cannot
-be written is a note in the table, not a failure.
+These are the statuses Cargo and clap-based tools use. Before saving any
+record, `track` checks the automatic cache path (unless `--no-record` is set)
+and any explicit `--record-out`. A match with the input executable, or an
+I/O error that prevents checking a match, exits with status 1. A new output
+path is allowed. Unix compares file identities. On Windows, the check
+compares canonical paths and may miss hard links or aliases that keep
+different canonical paths. Other record write errors are reported as notes.
 
 `track --base` looks up records only when the target, `rustc` and build
 conditions are the same, so a toolchain update starts a new series instead of showing a
@@ -251,7 +256,7 @@ as in `<app::Type as Trait>::run`, the report shows `?`.
 | `--cache-dir <dir>` | yes | | where records are kept, one JSON file per commit |
 | `--base <commit>` | no | none | commit whose record to compare with (for a branch, the merge-base is a common choice); without it only absolute values are shown |
 | `--no-record` | no | records are saved | do not save a record (for a dirty tree) |
-| `--record-out <path>` | no | none | also write the record to this path |
+| `--record-out <path>` | no | none | also write the record to this path, which must differ from the input executable |
 | `--pdb <path>` | no | see [Windows](#windows) | the PDB of a Windows executable |
 
 A value can follow its option (`--name app`) or be joined to it with `=`
