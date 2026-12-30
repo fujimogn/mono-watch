@@ -7,7 +7,7 @@ version may break the command line and the library).
 
 ## [Unreleased]
 
-## [0.3.3]
+## [0.3.3] - 2026-12-30
 
 ### Fixed
 
